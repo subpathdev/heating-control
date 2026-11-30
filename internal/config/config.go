@@ -29,6 +29,9 @@ type Config struct {
 	// AllowedHosts lists the host names the page is reached by. IP addresses and
 	// localhost always work, so it's only needed for a DNS name.
 	AllowedHosts []string `yaml:"allowedHosts"`
+	// DataDir holds the database with the saved airing. It must survive a
+	// restart, so in Kubernetes it's a persistent volume.
+	DataDir string `yaml:"dataDir"`
 }
 
 // Load reads and validates the file at path.
@@ -52,6 +55,9 @@ func parse(data []byte) (*Config, error) {
 	}
 	if cfg.Broker == "" {
 		return nil, fmt.Errorf("broker is required")
+	}
+	if cfg.DataDir == "" {
+		return nil, fmt.Errorf("dataDir is required")
 	}
 	if cfg.MinTarget >= cfg.MaxTarget {
 		return nil, fmt.Errorf("minTarget %v must be below maxTarget %v", cfg.MinTarget, cfg.MaxTarget)

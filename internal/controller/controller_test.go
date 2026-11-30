@@ -34,22 +34,37 @@ func (f *fakeThermostat) kinds() []string {
 
 // harness drives a Controller by hand: time and ticks only move when told to.
 type harness struct {
-	t   *testing.T
-	c   *Controller
-	f   *fakeThermostat
-	now time.Time
+	t     *testing.T
+	c     *Controller
+	f     *fakeThermostat
+	store *memStore
+	now   time.Time
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, f: &fakeThermostat{}, now: time.Unix(1000, 0)}
-	h.c = New(&config.Config{
+	return restartHarness(t, newMemStore(), time.Unix(1000, 0))
+}
+
+// restartHarness starts a Controller on what store holds, as after a restart.
+func restartHarness(t *testing.T, store *memStore, now time.Time) *harness {
+	t.Helper()
+	h := &harness{t: t, f: &fakeThermostat{}, store: store, now: now}
+	c, err := New(context.Background(), testConfig(), h.f, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.c = c
+	h.c.now = func() time.Time { return h.now }
+	return h
+}
+
+func testConfig() *config.Config {
+	return &config.Config{
 		MinTarget: 10,
 		MaxTarget: 25,
 		Rooms:     []config.Room{{ID: "office", Label: "Office", TRV: "trv-office", Sensor: "sensor-office"}},
-	}, h.f)
-	h.c.now = func() time.Time { return h.now }
-	return h
+	}
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -732,11 +747,14 @@ func TestParseMode(t *testing.T) {
 // Run is the only place that publishes, so reports and reads never wait for it.
 func TestRunDoesntBlockReportsDuringAPublish(t *testing.T) {
 	block := &blockingThermostat{entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(&config.Config{
+	c, err := New(context.Background(), &config.Config{
 		MinTarget: 10,
 		MaxTarget: 25,
 		Rooms:     []config.Room{{ID: "office", Label: "Office", TRV: "trv-office"}},
-	}, block)
+	}, block, newMemStore())
+	if err != nil {
+		t.Fatal(err)
+	}
 	c.HandleThermostatState("trv-office", state("heat", 20))
 
 	ctx, cancel := context.WithCancel(context.Background())

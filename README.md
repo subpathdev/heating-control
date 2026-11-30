@@ -10,7 +10,7 @@ The page can be added to the phone's home screen with its own icon: "Share → A
 
 "Air 5/15/30/60" sends `system_mode: off` for that many minutes, with 5 for a quick Stoßlüften. When the time is up, or on "Heat again", the room gets back the mode and target from before.
 
-The service keeps no saved state, so a restart during airing forgets it: **that room stays off until someone taps "Heat again"**. A target waiting to be sent is lost too. The thermostat's own frost protection still applies.
+Airing is saved, so it carries on after a restart or release: a room that should be off is turned off again, and one whose time ran out while the service was down gets heat back right away. A change that can't be saved isn't made, and the page says so. See [Saved state](#saved-state).
 
 - A target changed during airing is applied when it ends.
 - A thermostat leaving off during airing gets off once more. If it leaves off again, someone is at the radiator, so airing ends. So turning it on by hand during airing takes two tries.
@@ -32,11 +32,27 @@ Optional:
 
 The chart needs Kubernetes and Helm. Without them, run the binary or image with `-config <file>`, using the same settings as `config` in the chart's [`values.yaml`](charts/heating-control/values.yaml).
 
-Nothing else is needed: no database, and no storage, because all state is in memory.
+It also needs a writable directory that survives a restart, `dataDir`: the chart mounts a persistent volume there. See [Saved state](#saved-state).
+
+## Saved state
+
+The service keeps one SQLite database, `heating-control.db` in `dataDir`. It holds only what can't come back from the thermostats: for each room that is airing, when airing ends, the mode to go back to, and a target chosen during airing. A room's row is deleted once its thermostat confirms it is heating again, so the file is a few kilobytes. Everything else is in memory and comes back from the thermostats' reports. Migrations are part of the binary and run at start; an older binary refuses a newer database.
+
+A request is answered only once its change is saved. If saving fails, the change isn't made and the page shows "Not changed". When airing ends while the database can't be written, the room still gets heat back, and the database catches up later.
+
+If the file is lost, nothing unsafe happens: a room that was airing stays off until someone taps "Heat again" (the `TrvStuckOffWarning` alert fires after 2 hours), and a target chosen during airing is lost. Because of that, restoring a backup is optional: an old copy may even hold airing that is long over, which then simply ends at once. The service starts with an empty database if there is none, but refuses to start if it can't open or migrate the file.
+
+To copy the database while the service runs:
+
+```bash
+kubectl exec -n <namespace> deploy/<release> -- /heating-control backup /data/backup.db
+```
+
+The target must not exist yet. Copying it off the node is up to the cluster's backup.
 
 ## Deployment
 
-The Helm chart in [`charts/heating-control`](charts/heating-control) is published with every release as `oci://ghcr.io/subpathdev/charts/heating-control`. Set `config.broker` and `config.rooms`; adding a room is one more entry in `config.rooms`. Run one replica only, and give any other instance its own `config.clientId`: a second client with the same ID disconnects the first.
+The Helm chart in [`charts/heating-control`](charts/heating-control) is published with every release as `oci://ghcr.io/subpathdev/charts/heating-control`. Set `config.broker` and `config.rooms`; adding a room is one more entry in `config.rooms`. The chart creates a 64 Mi persistent volume for `config.dataDir` (see `persistence` in `values.yaml`), and keeps it when the release is uninstalled. Run one replica only, and give any other instance its own `config.clientId`: a second client with the same ID disconnects the first.
 
 ## API
 

@@ -5,7 +5,7 @@ info:
     The contract between the heating-control backend and its page. Go types and
     the server interface are generated from this file, so change it first and
     run `go generate ./...`.
-  version: 0.2.0
+  version: 0.3.0
 paths:
   /api/rooms:
     get:
@@ -79,7 +79,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed to write the response.
+          description: >-
+            The server couldn't save the change, so nothing changed, or it failed
+            to write the response.
           content:
             application/json:
               schema:
@@ -91,7 +93,8 @@ paths:
       description: >-
         When the time is up, heating comes back with the mode and target from
         before airing. Calling this again during airing sets a new end time. A 202
-        means airing was accepted: follow airingState in the room list.
+        means airing was accepted and saved, so it carries on after a restart:
+        follow airingState in the room list.
       parameters:
         - name: id
           in: path
@@ -127,7 +130,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed to write the response.
+          description: >-
+            The server couldn't save the change, so nothing changed, or it failed
+            to write the response.
           content:
             application/json:
               schema:
@@ -161,7 +166,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed to write the response.
+          description: >-
+            The server couldn't save the change, so nothing changed, or it failed
+            to write the response.
           content:
             application/json:
               schema:

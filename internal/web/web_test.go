@@ -211,6 +211,7 @@ func TestSetTargetErrors(t *testing.T) {
 		{"unknown room", `{"target":20}`, controller.ErrUnknownRoom, http.StatusNotFound},
 		{"out of range", `{"target":99}`, controller.ErrTargetOutOfRange, http.StatusBadRequest},
 		{"unexpected", `{"target":20}`, errors.New("bug"), http.StatusInternalServerError},
+		{"not saved", `{"target":20}`, controller.ErrNotSaved, http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -271,6 +272,7 @@ func TestStartAiringErrors(t *testing.T) {
 		{"missing", `{}`, nil, http.StatusBadRequest},
 		{"bad json", `nope`, nil, http.StatusBadRequest},
 		{"unknown room", `{"minutes":15}`, controller.ErrUnknownRoom, http.StatusNotFound},
+		{"not saved", `{"minutes":15}`, controller.ErrNotSaved, http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,6 +302,10 @@ func TestStopAiring(t *testing.T) {
 	}
 	if rec := do(handler(&fakeRooms{err: controller.ErrUnknownRoom})); rec.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404", rec.Code)
+	}
+	if rec := do(handler(&fakeRooms{err: controller.ErrNotSaved})); rec.Code != http.StatusInternalServerError ||
+		!strings.Contains(rec.Body.String(), notSaved) {
+		t.Fatalf("status %d, body %s, want 500 saying it wasn't saved", rec.Code, rec.Body.String())
 	}
 }
 

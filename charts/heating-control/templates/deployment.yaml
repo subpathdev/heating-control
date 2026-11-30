@@ -6,7 +6,8 @@ metadata:
     {{- include "heating-control.labels" . | nindent 4 }}
 spec:
   replicas: 1
-  # A fixed MQTT client ID: two pods would keep disconnecting each other.
+  # A fixed MQTT client ID: two pods would keep disconnecting each other, and the
+  # database has one writer on a ReadWriteOnce volume.
   strategy:
     type: Recreate
   selector:
@@ -25,6 +26,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -55,7 +57,12 @@ spec:
             - name: config
               mountPath: /etc/heating-control
               readOnly: true
+            - name: data
+              mountPath: {{ .Values.config.dataDir }}
       volumes:
         - name: config
           configMap:
             name: {{ .Release.Name }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" .Release.Name) }}

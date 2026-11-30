@@ -5,6 +5,7 @@ import "testing"
 func TestParseDefaults(t *testing.T) {
 	cfg, err := parse([]byte(`
 broker: tcp://mosquitto:1883
+dataDir: /data
 rooms:
   - {id: office, label: Office, trv: trv-office, sensor: temperature-sensor-office}
 `))
@@ -18,12 +19,13 @@ rooms:
 
 func TestParseRejects(t *testing.T) {
 	tests := map[string]string{
-		"no broker": `rooms: [{id: a, label: A, trv: t}]`,
-		"no rooms":  `broker: x`,
-		"no trv":    `{broker: x, rooms: [{id: a, label: A}]}`,
-		"duplicate": `{broker: x, rooms: [{id: a, label: A, trv: t}, {id: a, label: B, trv: u}]}`,
-		"same trv":  `{broker: x, rooms: [{id: a, label: A, trv: t}, {id: b, label: B, trv: t}]}`,
-		"bad range": `{broker: x, minTarget: 25, maxTarget: 10, rooms: [{id: a, label: A, trv: t}]}`,
+		"no broker":  `{dataDir: /d, rooms: [{id: a, label: A, trv: t}]}`,
+		"no dataDir": `{broker: x, rooms: [{id: a, label: A, trv: t}]}`,
+		"no rooms":   `{broker: x, dataDir: /d}`,
+		"no trv":     `{broker: x, dataDir: /d, rooms: [{id: a, label: A}]}`,
+		"duplicate":  `{broker: x, dataDir: /d, rooms: [{id: a, label: A, trv: t}, {id: a, label: B, trv: u}]}`,
+		"same trv":   `{broker: x, dataDir: /d, rooms: [{id: a, label: A, trv: t}, {id: b, label: B, trv: t}]}`,
+		"bad range":  `{broker: x, dataDir: /d, minTarget: 25, maxTarget: 10, rooms: [{id: a, label: A, trv: t}]}`,
 	}
 	for name, in := range tests {
 		t.Run(name, func(t *testing.T) {
