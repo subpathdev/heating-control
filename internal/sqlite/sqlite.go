@@ -1,4 +1,5 @@
-// Package sqlite keeps the controller's saved state in a SQLite database.
+// Package sqlite keeps the controller's saved airing and away in a SQLite
+// database.
 package sqlite
 
 import (
@@ -29,7 +30,7 @@ var migrations embed.FS
 
 // DB is the saved state. It is safe for concurrent use.
 type DB interface {
-	controller.AiringStore
+	controller.Store
 	// Backup writes a consistent copy of the database to path, which must not
 	// exist yet. It works while the service runs.
 	Backup(ctx context.Context, path string) error
@@ -201,5 +202,68 @@ func (d *db) DeleteAiring(ctx context.Context, roomID string) error {
 
 func (d *db) Backup(ctx context.Context, path string) error {
 	_, err := d.sql.ExecContext(ctx, "VACUUM INTO ?", path)
+	return err
+}
+
+// awayRow is a row of the away table.
+type awayRow struct {
+	roomID        string
+	until         sql.NullString
+	target        float64
+	restoreTarget float64
+}
+
+func toAwayRow(a controller.Away) awayRow {
+	row := awayRow{roomID: a.RoomID(), target: a.Target(), restoreTarget: a.RestoreTarget()}
+	if until, ok := a.Until(); ok {
+		row.until = sql.NullString{String: until.UTC().Format(time.RFC3339Nano), Valid: true}
+	}
+	return row
+}
+
+func (row awayRow) toAway() (controller.Away, error) {
+	var until time.Time
+	if row.until.Valid {
+		var err error
+		if until, err = time.Parse(time.RFC3339Nano, row.until.String); err != nil {
+			return nil, fmt.Errorf("room %q: until: %w", row.roomID, err)
+		}
+	}
+	return controller.RestoreAway(row.roomID, until, row.target, row.restoreTarget)
+}
+
+func (d *db) Aways(ctx context.Context) ([]controller.Away, error) {
+	rows, err := d.sql.QueryContext(ctx, "SELECT room_id, until, target, restore_target FROM away ORDER BY room_id")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []controller.Away
+	for rows.Next() {
+		var row awayRow
+		if err := rows.Scan(&row.roomID, &row.until, &row.target, &row.restoreTarget); err != nil {
+			return nil, err
+		}
+		a, err := row.toAway()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (d *db) SaveAway(ctx context.Context, a controller.Away) error {
+	row := toAwayRow(a)
+	_, err := d.sql.ExecContext(ctx, `
+		INSERT INTO away (room_id, until, target, restore_target) VALUES (?, ?, ?, ?)
+		ON CONFLICT (room_id) DO UPDATE SET
+			until = excluded.until, target = excluded.target, restore_target = excluded.restore_target`,
+		row.roomID, row.until, row.target, row.restoreTarget)
+	return err
+}
+
+func (d *db) DeleteAway(ctx context.Context, roomID string) error {
+	_, err := d.sql.ExecContext(ctx, "DELETE FROM away WHERE room_id = ?", roomID)
 	return err
 }

@@ -10,16 +10,52 @@ import (
 	"time"
 )
 
-// memStore is an AiringStore in memory. err makes every write fail.
+// memStore is a Store in memory. err makes every write fail.
 type memStore struct {
 	mu      sync.Mutex
 	airings map[string]Airing
+	aways   map[string]Away
 	writes  int
 	err     error
 }
 
 func newMemStore() *memStore {
-	return &memStore{airings: map[string]Airing{}}
+	return &memStore{airings: map[string]Airing{}, aways: map[string]Away{}}
+}
+
+func (m *memStore) Aways(context.Context) ([]Away, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Collect(maps.Values(m.aways)), nil
+}
+
+func (m *memStore) SaveAway(_ context.Context, a Away) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return m.err
+	}
+	m.writes++
+	m.aways[a.RoomID()] = a
+	return nil
+}
+
+func (m *memStore) DeleteAway(_ context.Context, roomID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return m.err
+	}
+	m.writes++
+	delete(m.aways, roomID)
+	return nil
+}
+
+func (m *memStore) getAway(roomID string) (Away, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.aways[roomID]
+	return a, ok
 }
 
 func (m *memStore) Airings(context.Context) ([]Airing, error) {

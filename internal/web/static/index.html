@@ -65,6 +65,24 @@
   .note.problem { color: var(--error); }
   .airing { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
   .airing button.stop { grid-column: 1 / -1; background: var(--accent); color: var(--card); font-weight: 600; }
+  #away { margin-bottom: 12px; }
+  #away-banner { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 14px; }
+  #away-banner p { margin: 0 0 10px; }
+  #away button { width: 100%; }
+  #away-banner button { background: var(--accent); color: var(--card); font-weight: 600; }
+  dialog {
+    width: min(100% - 32px, 448px); border: 1px solid var(--line); border-radius: 12px;
+    background: var(--card); color: var(--text); padding: 16px;
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .4); }
+  dialog h2 { margin-bottom: 12px; }
+  dialog label { display: block; margin-bottom: 12px; color: var(--muted); font-size: .9rem; }
+  dialog input {
+    display: block; width: 100%; margin-top: 4px; min-height: 48px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit;
+  }
+  dialog .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  dialog button[value=start] { background: var(--accent); color: var(--card); font-weight: 600; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -73,6 +91,28 @@
   <h1>Heating</h1>
   <div id="status" role="status">Connecting…</div>
 </header>
+<div id="away">
+  <div id="away-banner" hidden>
+    <p id="away-text"></p>
+    <button id="away-end">Back now: raise the targets</button>
+  </div>
+  <button id="away-open" hidden>Away…</button>
+</div>
+<dialog id="away-dialog" aria-labelledby="away-title">
+  <form method="dialog" id="away-form">
+    <h2 id="away-title">Away</h2>
+    <label>Raise the targets again on
+      <input type="datetime-local" id="away-until" required>
+    </label>
+    <label>Target while away, °C
+      <input type="number" id="away-target" step="0.5" value="17" required>
+    </label>
+    <div class="buttons">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="start">Start away</button>
+    </div>
+  </form>
+</dialog>
 <div id="rooms"></div>
 <p id="error" role="status"></p>
 <script>
@@ -100,6 +140,9 @@
   const staleAfterMs = 2 * 3600 * 1000;
 
   const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dayAndClock = iso => new Date(iso).toLocaleString([], {
+    weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
   const degrees = v => v == null ? '–' : v.toFixed(1) + ' °C';
   const signed = s => (s > 0 ? '+' : '−') + Math.abs(s);
   const inRange = v => v >= data.minTarget && v <= data.maxTarget;
@@ -120,9 +163,11 @@
   function note(room) {
     if (room.commandFailed) return { text: 'The thermostat isn\'t confirming. Still trying.', problem: true };
     if (room.targetState === 'failed') return { text: 'The thermostat didn\'t take the last change.', problem: true };
+    if (room.awayState === 'restoring') return { text: 'Away is over: raising the target to ' + degrees(room.awayRestoreTarget) + '…', problem: false };
     if (room.targetState === 'held') return { text: 'Target applies when heating is back.', problem: false };
     if (room.targetState === 'sending') return { text: 'Sending the target…', problem: false };
     if (isStale(room)) return { text: 'Last report at ' + clock(room.lastSeen) + '.', problem: true };
+    if (room.awayState === 'away') return { text: 'Away: back to ' + degrees(room.awayRestoreTarget) + ' at the end.', problem: false };
     return { text: '', problem: false };
   }
 
@@ -195,8 +240,62 @@
     statusEl.textContent = problem || 'All OK';
   }
 
+  const awayBanner = document.getElementById('away-banner');
+  const awayText = document.getElementById('away-text');
+  const awayOpen = document.getElementById('away-open');
+  const awayDialog = document.getElementById('away-dialog');
+  const awayUntil = document.getElementById('away-until');
+  const awayTarget = document.getElementById('away-target');
+
+  function renderAway() {
+    const away = data.away;
+    awayBanner.hidden = !away;
+    awayOpen.hidden = !!away;
+    if (!away) return;
+    const back = data.rooms
+      .filter(r => r.awayState === 'away')
+      .map(r => r.label + ' ' + degrees(r.awayRestoreTarget))
+      .join(', ');
+    awayText.textContent = 'Away until ' + dayAndClock(away.until) + ' at ' + degrees(away.target) + '.' +
+      (back ? ' Then back to: ' + back + '.' : '');
+  }
+
+  // datetime-local wants local time without a zone.
+  function localInput(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+      'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+  }
+
+  awayOpen.addEventListener('click', () => {
+    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
+    tomorrow.setMinutes(0, 0, 0);
+    awayUntil.value = localInput(tomorrow);
+    awayUntil.min = localInput(new Date());
+    awayUntil.max = localInput(new Date(Date.now() + 30 * 24 * 3600 * 1000));
+    awayTarget.min = data.minTarget;
+    awayTarget.max = data.maxTarget;
+    awayDialog.showModal();
+  });
+
+  document.getElementById('away-form').addEventListener('submit', e => {
+    if (e.submitter?.value !== 'start') return;
+    const until = new Date(awayUntil.value).toISOString();
+    const target = Number(awayTarget.value);
+    data.away = { until, target };
+    renderAway();
+    enqueue('api/away', 'PUT', { until, target });
+  });
+
+  document.getElementById('away-end').addEventListener('click', () => {
+    data.away = null;
+    renderAway();
+    enqueue('api/away', 'DELETE');
+  });
+
   // Updates the existing elements: replacing a button during a tap loses the tap.
   function render() {
+    renderAway();
     for (const room of data.rooms) {
       if (!cards.has(room.id)) cards.set(room.id, makeCard(room));
       const card = cards.get(room.id);

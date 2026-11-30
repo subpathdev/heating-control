@@ -18,19 +18,24 @@ import (
 )
 
 type fakeRooms struct {
-	id     string
-	target float64
-	airing time.Duration
-	stops  int
-	err    error
+	id        string
+	target    float64
+	airing    time.Duration
+	stops     int
+	awayUntil time.Time
+	awayEnds  int
+	err       error
 }
 
 func (f *fakeRooms) Rooms() []controller.RoomStatus {
 	until := time.Unix(1000, 0).UTC()
+	awayUntil := time.Unix(90000, 0).UTC()
+	awayTarget, restore := 17.0, 21.0
 	return []controller.RoomStatus{
 		{
 			ID: "office", Label: "Office", Mode: controller.ModeOff,
 			TargetState: controller.TargetHeld, AiringState: controller.AiringActive, AiringUntil: &until,
+			AwayUntil: &awayUntil, AwayTarget: &awayTarget, AwayRestoreTarget: &restore,
 		},
 		{ID: "bedroom", Label: "Bedroom", TargetState: controller.TargetApplied, AiringState: controller.AiringNone},
 	}
@@ -47,6 +52,14 @@ func (f *fakeRooms) StartAiring(id string, d time.Duration) error {
 func (f *fakeRooms) StopAiring(id string) error {
 	f.id = id
 	f.stops++
+	return f.err
+}
+func (f *fakeRooms) StartAway(until time.Time, target float64) error {
+	f.awayUntil, f.target = until, target
+	return f.err
+}
+func (f *fakeRooms) EndAway() error {
+	f.awayEnds++
 	return f.err
 }
 
@@ -173,7 +186,7 @@ func TestListRooms(t *testing.T) {
 	if !got.Connected {
 		t.Error("connected = false")
 	}
-	if got.Rooms[0].AiringState != api.Active || got.Rooms[0].AiringUntil == nil || got.Rooms[0].TargetState != api.Held {
+	if got.Rooms[0].AiringState != api.AiringStateActive || got.Rooms[0].AiringUntil == nil || got.Rooms[0].TargetState != api.Held {
 		t.Errorf("office = %+v", got.Rooms[0])
 	}
 	if got.Rooms[0].Mode != api.Off {
@@ -181,6 +194,15 @@ func TestListRooms(t *testing.T) {
 	}
 	if got.Rooms[1].Mode != api.Unknown {
 		t.Errorf("a room that hasn't reported has mode %q, want unknown", got.Rooms[1].Mode)
+	}
+	if got.Away == nil || got.Away.Target != 17 || !got.Away.Until.Equal(time.Unix(90000, 0)) {
+		t.Errorf("away = %+v", got.Away)
+	}
+	if got.Rooms[0].AwayState != api.AwayStateAway || *got.Rooms[0].AwayRestoreTarget != 21 {
+		t.Errorf("office away = %s, %v", got.Rooms[0].AwayState, got.Rooms[0].AwayRestoreTarget)
+	}
+	if got.Rooms[1].AwayState != api.AwayStateNone || got.Rooms[1].AwayRestoreTarget != nil {
+		t.Errorf("bedroom away = %s", got.Rooms[1].AwayState)
 	}
 	// Required by the contract: unknown values are null, not left out.
 	if !strings.Contains(rec.Body.String(), `"target":null`) {
@@ -358,5 +380,85 @@ func TestDNSRebindingIsRefused(t *testing.T) {
 				t.Fatal("the target was changed")
 			}
 		})
+	}
+}
+
+func put(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+	req.Host = testHost
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestStartAway(t *testing.T) {
+	f := &fakeRooms{}
+	rec := put(t, handler(f), "/api/away", `{"until":"2026-12-04T18:00:00+01:00","target":17}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if !f.awayUntil.Equal(time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)) || f.target != 17 {
+		t.Fatalf("got %v %v", f.awayUntil, f.target)
+	}
+}
+
+func TestStartAwayErrors(t *testing.T) {
+	body := `{"until":"2026-12-04T18:00:00Z","target":17}`
+	tests := []struct {
+		name string
+		body string
+		err  error
+		want int
+	}{
+		{"bad json", `nope`, nil, http.StatusBadRequest},
+		{"bad time", `{"until":"Thursday","target":17}`, nil, http.StatusBadRequest},
+		{"until", body, controller.ErrAwayUntil, http.StatusBadRequest},
+		{"out of range", body, controller.ErrTargetOutOfRange, http.StatusBadRequest},
+		{"no known target", body, controller.ErrNoKnownTarget, http.StatusConflict},
+		{"not saved", body, controller.ErrNotSaved, http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := put(t, handler(&fakeRooms{err: tt.err}), "/api/away", tt.body)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			}
+			var got api.Error
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == "" {
+				t.Fatalf("body %q isn't an Error: %v", rec.Body.String(), err)
+			}
+		})
+	}
+}
+
+func TestEndAway(t *testing.T) {
+	do := func(h http.Handler) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/api/away", nil)
+		req.Host = testHost
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	f := &fakeRooms{}
+	if rec := do(handler(f)); rec.Code != http.StatusAccepted || f.awayEnds != 1 {
+		t.Fatalf("status %d, ends %d", rec.Code, f.awayEnds)
+	}
+	if rec := do(handler(&fakeRooms{err: controller.ErrNotSaved})); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", rec.Code)
+	}
+}
+
+func TestAwayFromAnotherWebsiteIsRefused(t *testing.T) {
+	f := &fakeRooms{}
+	req := httptest.NewRequest(http.MethodPut, "/api/away", strings.NewReader(`{"until":"2026-12-04T18:00:00Z","target":10}`))
+	req.Host = testHost
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	handler(f).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !f.awayUntil.IsZero() {
+		t.Fatalf("status %d, away started %v", rec.Code, f.awayUntil)
 	}
 }

@@ -5,7 +5,7 @@ info:
     The contract between the heating-control backend and its page. Go types and
     the server interface are generated from this file, so change it first and
     run `go generate ./...`.
-  version: 0.3.0
+  version: 0.4.0
 paths:
   /api/rooms:
     get:
@@ -173,12 +173,86 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/away:
+    put:
+      operationId: startAway
+      summary: Lower every room's target until a time, then bring the old targets back.
+      description: >-
+        Each room with a known target remembers it and gets the away target. At
+        until, every room that is still at the away target gets its remembered
+        target back, confirmed by the thermostat with the same retries as the end
+        of airing. A room whose target was changed meanwhile is left alone.
+        Calling this again during away sets a new end time and target and keeps
+        the remembered targets. A 202 means away was accepted and saved, so it
+        carries on after a restart: follow away and each room's awayState in the
+        room list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartAwayRequest"
+      responses:
+        "202":
+          description: Away was accepted.
+        "400":
+          description: >-
+            The body is invalid, until isn't in the future or is more than 30 days
+            ahead, or the target is outside the allowed range.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request came from another website, or by an unknown host name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: No room's target is known yet, so there's nothing to bring back.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: >-
+            The server couldn't save the change, so nothing changed, or it failed
+            to write the response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      operationId: endAway
+      summary: End away now and bring the old targets back.
+      description: >-
+        The same as reaching until now. Without away it does nothing.
+      responses:
+        "202":
+          description: Accepted.
+        "403":
+          description: The request came from another website, or by an unknown host name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: >-
+            The server couldn't save the change, so nothing changed, or it failed
+            to write the response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   schemas:
     RoomList:
       type: object
-      required: [rooms, connected, minTarget, maxTarget]
+      required: [rooms, connected, minTarget, maxTarget, away]
       properties:
+        away:
+          $ref: "#/components/schemas/Away"
         connected:
           type: boolean
           description: >-
@@ -198,7 +272,7 @@ components:
           description: The highest target allowed, in °C.
     Room:
       type: object
-      required: [id, label, temperature, target, targetState, mode, heating, airingState, airingUntil, lastSeen, commandFailed]
+      required: [id, label, temperature, target, targetState, mode, heating, airingState, airingUntil, awayState, awayRestoreTarget, lastSeen, commandFailed]
       properties:
         id:
           type: string
@@ -228,6 +302,15 @@ components:
           format: date-time
           nullable: true
           description: When airing ends and heating comes back, or null if not airing.
+        awayState:
+          $ref: "#/components/schemas/AwayState"
+        awayRestoreTarget:
+          type: number
+          format: double
+          nullable: true
+          description: >-
+            The target the room gets back when away ends, or null if it isn't
+            part of away.
         lastSeen:
           type: string
           format: date-time
@@ -236,8 +319,9 @@ components:
         commandFailed:
           type: boolean
           description: >-
-            Whether the thermostat hasn't confirmed a command to turn off or heat
-            again. The backend keeps trying, more slowly.
+            Whether the thermostat hasn't confirmed a command to turn off, heat
+            again or take back its target after away. The backend keeps trying,
+            more slowly.
     Mode:
       type: string
       enum: [unknown, "off", auto, heat]
@@ -257,6 +341,39 @@ components:
         none means not airing. starting means airing was accepted and the thermostat
         hasn't confirmed it's off. active means it's off. restoring means airing has
         ended and the thermostat hasn't confirmed it's heating again.
+    Away:
+      type: object
+      nullable: true
+      required: [until, target]
+      description: The current away, or null if there is none.
+      properties:
+        until:
+          type: string
+          format: date-time
+          description: When the rooms get their targets back.
+        target:
+          type: number
+          format: double
+          description: The away target in °C.
+    AwayState:
+      type: string
+      enum: [none, away, restoring]
+      description: >-
+        none means the room isn't part of away. away means it's at the away
+        target until away ends. restoring means away has ended and the
+        thermostat hasn't confirmed the target from before.
+    StartAwayRequest:
+      type: object
+      required: [until, target]
+      properties:
+        until:
+          type: string
+          format: date-time
+          description: When to bring the targets back, at most 30 days ahead.
+        target:
+          type: number
+          format: double
+          description: The away target in °C, within minTarget and maxTarget.
     StartAiringRequest:
       type: object
       required: [minutes]
