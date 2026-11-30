@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Heating",
   "short_name": "Heating",
   "description": "Adjust the heating per room on the home network.",

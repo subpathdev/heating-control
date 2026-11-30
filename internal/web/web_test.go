@@ -103,6 +103,18 @@ func TestPageIsServed(t *testing.T) {
 	}
 }
 
+func TestPageCantBeFramed(t *testing.T) {
+	for _, path := range []string{"/", "/api/rooms"} {
+		rec := get(t, path)
+		if got := rec.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+			t.Errorf("%s: Content-Security-Policy = %q", path, got)
+		}
+		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s: X-Frame-Options = %q", path, got)
+		}
+	}
+}
+
 func TestHomeScreenFilesAreServed(t *testing.T) {
 	page := get(t, "/").Body.String()
 	for _, link := range []string{`rel="manifest" href="manifest.webmanifest"`, `rel="apple-touch-icon" href="apple-touch-icon.png"`} {
@@ -123,6 +135,7 @@ func TestHomeScreenFilesAreServed(t *testing.T) {
 		t.Errorf("Content-Type = %q", got)
 	}
 	var manifest struct {
+		ID       string `json:"id"`
 		StartURL string `json:"start_url"`
 		Display  string `json:"display"`
 		Icons    []struct {
@@ -133,7 +146,7 @@ func TestHomeScreenFilesAreServed(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.StartURL != "/" || manifest.Display != "standalone" {
+	if manifest.ID != "/" || manifest.StartURL != "/" || manifest.Display != "standalone" {
 		t.Errorf("manifest = %+v", manifest)
 	}
 

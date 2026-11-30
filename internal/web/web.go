@@ -82,7 +82,18 @@ func Handler(rooms Rooms, broker health.Checker, allowedHosts []string) http.Han
 	crossOrigin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusForbidden, "request from another website")
 	}))
-	return checkHost(allowedHosts, crossOrigin.Handler(mux))
+	return checkHost(allowedHosts, noFraming(crossOrigin.Handler(mux)))
+}
+
+// noFraming forbids other pages to embed this one. Requests from a framed page
+// are same-origin, so without this another website could frame the page and
+// trick a tap on its buttons.
+func noFraming(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkHost refuses unknown host names. With DNS rebinding another website's
