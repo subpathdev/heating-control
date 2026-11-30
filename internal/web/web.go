@@ -33,6 +33,9 @@ func init() {
 
 const maxBodyBytes = 1024
 
+// notSaved is shown on the page after "Not changed: ".
+const notSaved = "the server couldn't save it"
+
 // Rooms is what the page can read and change.
 type Rooms interface {
 	Rooms() []controller.RoomStatus
@@ -147,6 +150,8 @@ func (s server) SetRoomTarget(_ context.Context, r api.SetRoomTargetRequestObjec
 		return api.SetRoomTarget404JSONResponse{Message: err.Error()}, nil
 	case errors.Is(err, controller.ErrTargetOutOfRange):
 		return api.SetRoomTarget400JSONResponse{Message: err.Error()}, nil
+	case errors.Is(err, controller.ErrNotSaved):
+		return api.SetRoomTarget500JSONResponse{Message: notSaved}, nil
 	default:
 		return nil, err
 	}
@@ -161,6 +166,8 @@ func (s server) StartRoomAiring(_ context.Context, r api.StartRoomAiringRequestO
 		return api.StartRoomAiring202Response{}, nil
 	case errors.Is(err, controller.ErrUnknownRoom):
 		return api.StartRoomAiring404JSONResponse{Message: err.Error()}, nil
+	case errors.Is(err, controller.ErrNotSaved):
+		return api.StartRoomAiring500JSONResponse{Message: notSaved}, nil
 	default:
 		return nil, err
 	}
@@ -172,6 +179,8 @@ func (s server) StopRoomAiring(_ context.Context, r api.StopRoomAiringRequestObj
 		return api.StopRoomAiring202Response{}, nil
 	case errors.Is(err, controller.ErrUnknownRoom):
 		return api.StopRoomAiring404JSONResponse{Message: err.Error()}, nil
+	case errors.Is(err, controller.ErrNotSaved):
+		return api.StopRoomAiring500JSONResponse{Message: notSaved}, nil
 	default:
 		return nil, err
 	}

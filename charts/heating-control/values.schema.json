@@ -4,9 +4,10 @@
   "properties": {
     "config": {
       "type": "object",
-      "required": ["broker", "rooms"],
+      "required": ["broker", "rooms", "dataDir"],
       "properties": {
         "broker": { "type": "string", "minLength": 1 },
+        "dataDir": { "type": "string", "pattern": "^/" },
         "rooms": {
           "type": "array",
           "minItems": 1,
@@ -22,6 +23,15 @@
             }
           }
         }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "required": ["size"],
+      "properties": {
+        "size": { "type": "string", "minLength": 1 },
+        "storageClass": { "type": "string" },
+        "existingClaim": { "type": "string" }
       }
     },
     "service": {

@@ -13,3 +13,5 @@ serviceMonitor:
   enabled: true
   labels:
     release: kube-prometheus-stack
+persistence:
+  storageClass: local-path

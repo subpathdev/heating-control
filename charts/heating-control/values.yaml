@@ -18,6 +18,17 @@ config:
   rooms: []
   # Host names the page is reached by. IP addresses and localhost always work.
   allowedHosts: []
+  # Where the database with the saved airing lives. The persistent volume is
+  # mounted here.
+  dataDir: /data
+
+# The volume for dataDir. Losing it is safe, see "Saved state" in the README.
+persistence:
+  size: 64Mi
+  # Empty uses the cluster's default storage class.
+  storageClass: ""
+  # Use this claim instead of creating one.
+  existingClaim: ""
 
 service:
   type: ClusterIP

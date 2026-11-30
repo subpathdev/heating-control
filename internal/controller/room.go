@@ -87,6 +87,10 @@ type room struct {
 	offConfirmed bool
 	flips        int
 	targetFailed bool
+
+	// What the store holds for this room. Guarded by Controller.saveMu, not mu.
+	saved    airing
+	hasSaved bool
 }
 
 // decide returns the command the room needs now, if any. It changes nothing.
@@ -343,4 +347,38 @@ func (r *room) isFrost(setpoint float64) bool {
 		frost = *r.frost
 	}
 	return setpoint == frost
+}
+
+// pending returns what of the room's airing must survive a restart, or false
+// if nothing must.
+func (r *room) pending() (airing, bool) {
+	if r.airingUntil == nil && !r.restoring {
+		return airing{}, false
+	}
+	a := airing{roomID: r.cfg.ID, restoreMode: r.restoreMode}
+	if r.airingUntil != nil {
+		a.until = r.airingUntil.UTC()
+	}
+	if r.targetDirty && r.target != nil {
+		a.heldTarget, a.hasHeldTarget = *r.target, true
+	}
+	return a, true
+}
+
+// resume carries on with an airing saved before a restart. The thermostat
+// hasn't reported yet, so its off isn't confirmed: a report saying off confirms
+// it, and once airing is over a report saying on can't be older than the off.
+func (r *room) resume(a Airing) {
+	r.restoreMode = a.RestoreMode()
+	if until, ok := a.Until(); ok {
+		r.airingUntil = &until
+	} else {
+		r.restoring = true
+	}
+	if target, ok := a.HeldTarget(); ok {
+		r.target = &target
+		r.targetDirty = true
+	}
+	// It's what the store holds, so there's nothing to save until it changes.
+	r.saved, r.hasSaved = r.pending()
 }

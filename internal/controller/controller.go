@@ -5,8 +5,9 @@
 // which is the only place that talks to a thermostat. So nothing that delivers a
 // report ever waits for a publish.
 //
-// All state is in memory. After a restart a room that was airing stays off until
-// someone taps "Heat again" on the page.
+// Airing is saved in an AiringStore, so it carries on after a restart. A change
+// that couldn't be saved isn't made. Everything else is in memory and comes back
+// from the thermostats' reports.
 //
 // Three behaviours of the Sonoff TRVZB shape this code. They were measured on a
 // real device (firmware 1.3.0):
@@ -87,6 +88,9 @@ var ErrTargetOutOfRange = errors.New("target out of range")
 // tickInterval is how often Run checks timeouts and retries without being woken.
 const tickInterval = 5 * time.Second
 
+// saveTimeout bounds a write to the store.
+const saveTimeout = 5 * time.Second
+
 // Thermostat sends commands to a physical thermostat.
 type Thermostat interface {
 	Apply(trv string, cmd Command) error
@@ -121,18 +125,26 @@ type Controller struct {
 	thermostat Thermostat
 	now        func() time.Time
 	min, max   float64
+	store      AiringStore
 	wake       chan struct{}
 
-	// mu guards the rooms' state and is never held during a publish. rooms itself
-	// and each room's cfg don't change after New.
+	// saveMu orders writes to the store, so an older state never overwrites a
+	// newer one. It is taken before mu.
+	saveMu sync.Mutex
+	// mu guards the rooms' state and is never held during a publish. A request
+	// holds it while its change is saved, so the change and the save are one
+	// step. rooms itself and each room's cfg don't change after New.
 	mu    sync.Mutex
 	rooms []*room
 }
 
-// New returns a Controller for the configured rooms.
-func New(cfg *config.Config, thermostat Thermostat) *Controller {
+// New returns a Controller for the configured rooms, carrying on with the
+// airing saved in store. A saved airing for a room that is no longer configured
+// is left in the store and ignored.
+func New(ctx context.Context, cfg *config.Config, thermostat Thermostat, store AiringStore) (*Controller, error) {
 	c := &Controller{
 		thermostat: thermostat,
+		store:      store,
 		now:        time.Now,
 		min:        cfg.MinTarget,
 		max:        cfg.MaxTarget,
@@ -141,7 +153,40 @@ func New(cfg *config.Config, thermostat Thermostat) *Controller {
 	for _, r := range cfg.Rooms {
 		c.rooms = append(c.rooms, &room{cfg: r})
 	}
-	return c
+	airings, err := store.Airings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load airing: %w", err)
+	}
+	for _, a := range airings {
+		r := c.find(a.RoomID())
+		if r == nil {
+			log.Printf("saved airing for unknown room %q ignored", a.RoomID())
+			continue
+		}
+		trimmed := false
+		if target, ok := a.HeldTarget(); ok && !c.inRange(target) {
+			trimmed = true
+			// The range was changed since. Dropping the target is safe: the
+			// thermostat keeps its own.
+			log.Printf("%s: saved target %v is out of range, dropped", r.cfg.TRV, target)
+			a, err = RestoreAiring(a.RoomID(), untilOrZero(a), a.RestoreMode(), nil)
+			if err != nil {
+				return nil, err
+			}
+		}
+		r.resume(a)
+		if trimmed {
+			// The store still has the old target, so the next tick saves this one.
+			r.hasSaved = false
+		}
+		log.Printf("%s: carrying on with saved airing", r.cfg.TRV)
+	}
+	return c, nil
+}
+
+func untilOrZero(a Airing) time.Time {
+	until, _ := a.Until()
+	return until
 }
 
 // Run sends commands until ctx is done.
@@ -190,6 +235,58 @@ func (c *Controller) tick() {
 		r.publishFailed = false
 		c.mu.Unlock()
 	}
+	for _, r := range c.rooms {
+		c.saveMu.Lock()
+		c.mu.Lock()
+		next, ok := r.pending()
+		c.mu.Unlock()
+		if err := c.save(r, next, ok); err != nil {
+			// Tried again on the next tick.
+			log.Printf("%s: save airing: %v", r.cfg.TRV, err)
+		}
+		c.saveMu.Unlock()
+	}
+}
+
+// save writes the room's airing if it differs from what the store holds. The
+// caller holds saveMu.
+func (c *Controller) save(r *room, next airing, ok bool) error {
+	if ok == r.hasSaved && next == r.saved {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+	defer cancel()
+	var err error
+	if ok {
+		err = c.store.SaveAiring(ctx, next)
+	} else {
+		err = c.store.DeleteAiring(ctx, r.cfg.ID)
+	}
+	if err != nil {
+		return err
+	}
+	r.saved, r.hasSaved = next, ok
+	return nil
+}
+
+// change makes a requested change to a room and saves it. If it can't be saved,
+// it isn't made.
+func (c *Controller) change(r *room, apply func(now time.Time)) error {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	before := *r
+	apply(c.now())
+	next, ok := r.pending()
+	if err := c.save(r, next, ok); err != nil {
+		*r = before
+		log.Printf("%s: save airing: %v", r.cfg.TRV, err)
+		return fmt.Errorf("%w: %v", ErrNotSaved, err)
+	}
+	c.signal()
+	return nil
 }
 
 func (c *Controller) signal() {
@@ -216,51 +313,45 @@ func (c *Controller) Rooms() []RoomStatus {
 	return out
 }
 
-// SetTarget accepts a new target for a room. Run delivers it when it can.
+// SetTarget accepts a new target for a room. Run delivers it when it can. During
+// airing the target is saved, and ErrNotSaved means it wasn't accepted.
 func (c *Controller) SetTarget(id string, target float64) error {
 	r := c.find(id)
 	if r == nil {
 		return fmt.Errorf("%w: %q", ErrUnknownRoom, id)
 	}
-	// NaN fails both comparisons, so test for the valid range.
-	if !(target >= c.min && target <= c.max) {
+	if !c.inRange(target) {
 		return fmt.Errorf("%w: %v is not within %v..%v", ErrTargetOutOfRange, target, c.min, c.max)
 	}
 	target = math.Round(target*2) / 2
+	return c.change(r, func(time.Time) { r.setTarget(target) })
+}
 
-	c.mu.Lock()
-	r.setTarget(target)
-	c.mu.Unlock()
-	c.signal()
-	return nil
+// inRange reports whether target is allowed. NaN fails both comparisons, so
+// this tests for the valid range.
+func (c *Controller) inRange(target float64) bool {
+	return target >= c.min && target <= c.max
 }
 
 // StartAiring stops heating a room for d. Called during airing, it sets a new
-// end time.
+// end time. ErrNotSaved means airing wasn't started.
 func (c *Controller) StartAiring(id string, d time.Duration) error {
 	r := c.find(id)
 	if r == nil {
 		return fmt.Errorf("%w: %q", ErrUnknownRoom, id)
 	}
-	c.mu.Lock()
-	r.startAiring(c.now().Add(d))
-	c.mu.Unlock()
-	c.signal()
-	return nil
+	return c.change(r, func(now time.Time) { r.startAiring(now.Add(d)) })
 }
 
 // StopAiring ends airing now. If the room isn't airing but its thermostat is
-// off, it turns it back on. Otherwise it does nothing.
+// off, it turns it back on. Otherwise it does nothing. ErrNotSaved means nothing
+// changed.
 func (c *Controller) StopAiring(id string) error {
 	r := c.find(id)
 	if r == nil {
 		return fmt.Errorf("%w: %q", ErrUnknownRoom, id)
 	}
-	c.mu.Lock()
-	r.heatAgain(c.now())
-	c.mu.Unlock()
-	c.signal()
-	return nil
+	return c.change(r, r.heatAgain)
 }
 
 // HandleThermostatState records a thermostat's report.
