@@ -218,3 +218,133 @@ func (r *recorder) Apply(_ string, cmd controller.Command) error {
 func report(mode controller.Mode, setpoint float64) controller.ThermostatState {
 	return controller.ThermostatState{Mode: &mode, Setpoint: &setpoint}
 }
+
+func TestAwayRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	d := open(t, t.TempDir())
+	defer func() { _ = d.Close() }()
+
+	until := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	for _, a := range []controller.Away{
+		mustAway(t, "office", until, 17, 21),
+		mustAway(t, "bedroom", time.Time{}, 17, 19.5),
+	} {
+		if err := d.SaveAway(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := d.Aways(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Aways = %v, %v", got, err)
+	}
+	bedroom, office := got[0], got[1]
+	if u, ok := office.Until(); !ok || !u.Equal(until) || office.Target() != 17 || office.RestoreTarget() != 21 {
+		t.Errorf("office = %+v", office)
+	}
+	if _, ok := bedroom.Until(); ok || bedroom.RestoreTarget() != 19.5 {
+		t.Errorf("bedroom = %+v", bedroom)
+	}
+
+	if err := d.SaveAway(ctx, mustAway(t, "office", time.Time{}, 17, 21)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteAway(ctx, "bedroom"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = d.Aways(ctx)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Aways = %v, %v", got, err)
+	}
+	if _, ok := got[0].Until(); ok {
+		t.Fatal("save didn't replace the end time")
+	}
+}
+
+// A database from the version before away gets the away table.
+func TestOpenMigratesAnOlderDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	d := open(t, dir)
+	if err := d.SaveAiring(ctx, airing(t, "office", time.Time{}, controller.ModeHeat, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.(*db).sql.Exec("DROP TABLE away; PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	d = open(t, dir)
+	defer func() { _ = d.Close() }()
+	if got, err := d.Airings(ctx); err != nil || len(got) != 1 {
+		t.Fatalf("airing lost in the migration: %v, %v", got, err)
+	}
+	if err := d.SaveAway(ctx, mustAway(t, "office", time.Time{}, 17, 21)); err != nil {
+		t.Fatalf("away table missing: %v", err)
+	}
+}
+
+// The end-to-end case for away: away that ends while the service is down still
+// brings the target back after it starts again.
+func TestAwaySurvivesReopenAndTheRestoreFires(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfg := &config.Config{
+		MinTarget: 10,
+		MaxTarget: 25,
+		Rooms:     []config.Room{{ID: "office", Label: "Office", TRV: "trv-office"}},
+	}
+
+	before := open(t, dir)
+	first, err := controller.New(ctx, cfg, &recorder{}, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.HandleThermostatState("trv-office", report(controller.ModeHeat, 21))
+	if err := first.StartAway(time.Now().Add(50*time.Millisecond), 17); err != nil {
+		t.Fatal(err)
+	}
+	if err := before.Close(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	after := open(t, dir)
+	defer func() { _ = after.Close() }()
+	rec := &recorder{sent: make(chan controller.Command, 10)}
+	second, err := controller.New(ctx, cfg, rec, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The thermostat reports the away target it got before the restart.
+	second.HandleThermostatState("trv-office", report(controller.ModeHeat, 17))
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		second.Run(runCtx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	select {
+	case cmd := <-rec.sent:
+		if cmd.Kind() != "set_target" || *cmd.Target != 21 {
+			t.Fatalf("sent %s, want the target 21 back", cmd.Kind())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no target after the restart")
+	}
+}
+
+func mustAway(t *testing.T, room string, until time.Time, target, restore float64) controller.Away {
+	t.Helper()
+	a, err := controller.RestoreAway(room, until, target, restore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}

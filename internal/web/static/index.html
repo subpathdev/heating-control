@@ -5,29 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#191a1c" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Heating">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<!-- Installable to the home screen, but with no service worker: nothing is
-     cached offline, so the page always shows the live state. -->
+<!-- Installable to the home screen through the manifest, which browsers read
+     instead of the old apple-mobile-web-app-* tags. There is no service worker:
+     nothing is cached offline, so the page always shows the live state. -->
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Heating</title>
 <style>
+  /* Each color is light, then dark, following the phone's setting. */
   :root {
     color-scheme: light dark;
-    --bg: #f6f5f2; --card: #ffffff; --text: #1d1f21; --muted: #666a70;
-    --line: #dddcd7; --button: #eceae5; --accent: #b4490f; --error: #a4161a;
-    --good: #1a7f37; --bad: #c62828;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #191a1c; --card: #24262a; --text: #eeeeec; --muted: #a2a6ac;
-      --line: #383a3f; --button: #33363b; --accent: #f08a4b; --error: #ff8a8a;
-      --good: #3fb950; --bad: #ff6b6b;
-    }
+    --bg: light-dark(#f6f5f2, #191a1c);
+    --card: light-dark(#ffffff, #24262a);
+    --text: light-dark(#1d1f21, #eeeeec);
+    --muted: light-dark(#666a70, #a2a6ac);
+    --line: light-dark(#dddcd7, #383a3f);
+    --button: light-dark(#eceae5, #33363b);
+    --accent: light-dark(#b4490f, #f08a4b);
+    --error: light-dark(#a4161a, #ff8a8a);
+    --good: light-dark(#1a7f37, #3fb950);
+    --bad: light-dark(#c62828, #ff6b6b);
   }
   * { box-sizing: border-box; }
   body {
@@ -65,6 +63,24 @@
   .note.problem { color: var(--error); }
   .airing { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
   .airing button.stop { grid-column: 1 / -1; background: var(--accent); color: var(--card); font-weight: 600; }
+  #away { margin-bottom: 12px; }
+  #away-banner { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 14px; }
+  #away-banner p { margin: 0 0 10px; }
+  #away button { width: 100%; }
+  #away-banner button { background: var(--accent); color: var(--card); font-weight: 600; }
+  dialog {
+    width: min(100% - 32px, 448px); border: 1px solid var(--line); border-radius: 12px;
+    background: var(--card); color: var(--text); padding: 16px;
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .4); }
+  dialog h2 { margin-bottom: 12px; }
+  dialog label { display: block; margin-bottom: 12px; color: var(--muted); font-size: .9rem; }
+  dialog input {
+    display: block; width: 100%; margin-top: 4px; min-height: 48px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit;
+  }
+  dialog .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  dialog button[value=start] { background: var(--accent); color: var(--card); font-weight: 600; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -73,8 +89,32 @@
   <h1>Heating</h1>
   <div id="status" role="status">Connecting…</div>
 </header>
+<main>
+<div id="away">
+  <div id="away-banner" hidden>
+    <p id="away-text"></p>
+    <button id="away-end">Back now: raise the targets</button>
+  </div>
+  <button id="away-open" hidden>Away…</button>
+</div>
+<dialog id="away-dialog" aria-labelledby="away-title">
+  <form method="dialog" id="away-form">
+    <h2 id="away-title">Away</h2>
+    <label>Raise the targets again on
+      <input type="datetime-local" id="away-until" required>
+    </label>
+    <label>Target while away, °C
+      <input type="number" id="away-target" step="0.5" value="17" required>
+    </label>
+    <div class="buttons">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="start">Start away</button>
+    </div>
+  </form>
+</dialog>
 <div id="rooms"></div>
-<p id="error" role="status"></p>
+<p id="error" role="alert"></p>
+</main>
 <script>
   const roomsEl = document.getElementById('rooms');
   const errorEl = document.getElementById('error');
@@ -98,8 +138,12 @@
   const airingMinutes = [5, 15, 30, 60];
   // Thermostats report at least about every 25 minutes.
   const staleAfterMs = 2 * 3600 * 1000;
+  const refreshTimeoutMs = 10000;
 
   const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dayAndClock = iso => new Date(iso).toLocaleString([], {
+    weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
   const degrees = v => v == null ? '–' : v.toFixed(1) + ' °C';
   const signed = s => (s > 0 ? '+' : '−') + Math.abs(s);
   const inRange = v => v >= data.minTarget && v <= data.maxTarget;
@@ -120,9 +164,11 @@
   function note(room) {
     if (room.commandFailed) return { text: 'The thermostat isn\'t confirming. Still trying.', problem: true };
     if (room.targetState === 'failed') return { text: 'The thermostat didn\'t take the last change.', problem: true };
+    if (room.awayState === 'restoring') return { text: 'Away is over: raising the target to ' + degrees(room.awayRestoreTarget) + '…', problem: false };
     if (room.targetState === 'held') return { text: 'Target applies when heating is back.', problem: false };
     if (room.targetState === 'sending') return { text: 'Sending the target…', problem: false };
     if (isStale(room)) return { text: 'Last report at ' + clock(room.lastSeen) + '.', problem: true };
+    if (room.awayState === 'away') return { text: 'Away: back to ' + degrees(room.awayRestoreTarget) + ' at the end.', problem: false };
     return { text: '', problem: false };
   }
 
@@ -195,8 +241,62 @@
     statusEl.textContent = problem || 'All OK';
   }
 
+  const awayBanner = document.getElementById('away-banner');
+  const awayText = document.getElementById('away-text');
+  const awayOpen = document.getElementById('away-open');
+  const awayDialog = document.getElementById('away-dialog');
+  const awayUntil = document.getElementById('away-until');
+  const awayTarget = document.getElementById('away-target');
+
+  function renderAway() {
+    const away = data.away;
+    awayBanner.hidden = !away;
+    awayOpen.hidden = !!away;
+    if (!away) return;
+    const back = data.rooms
+      .filter(r => r.awayState === 'away')
+      .map(r => r.label + ' ' + degrees(r.awayRestoreTarget))
+      .join(', ');
+    awayText.textContent = 'Away until ' + dayAndClock(away.until) + ' at ' + degrees(away.target) + '.' +
+      (back ? ' Then back to: ' + back + '.' : '');
+  }
+
+  // datetime-local wants local time without a zone.
+  function localInput(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+      'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+  }
+
+  awayOpen.addEventListener('click', () => {
+    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
+    tomorrow.setMinutes(0, 0, 0);
+    awayUntil.value = localInput(tomorrow);
+    awayUntil.min = localInput(new Date());
+    awayUntil.max = localInput(new Date(Date.now() + 30 * 24 * 3600 * 1000));
+    awayTarget.min = data.minTarget;
+    awayTarget.max = data.maxTarget;
+    awayDialog.showModal();
+  });
+
+  document.getElementById('away-form').addEventListener('submit', e => {
+    if (e.submitter?.value !== 'start') return;
+    const until = new Date(awayUntil.value).toISOString();
+    const target = Number(awayTarget.value);
+    data.away = { until, target };
+    renderAway();
+    enqueue('api/away', 'PUT', { until, target });
+  });
+
+  document.getElementById('away-end').addEventListener('click', () => {
+    data.away = null;
+    renderAway();
+    enqueue('api/away', 'DELETE');
+  });
+
   // Updates the existing elements: replacing a button during a tap loses the tap.
   function render() {
+    renderAway();
     for (const room of data.rooms) {
       if (!cards.has(room.id)) cards.set(room.id, makeCard(room));
       const card = cards.get(room.id);
@@ -221,7 +321,8 @@
   async function refresh() {
     const generation = ++refreshGeneration;
     try {
-      const res = await fetch('api/rooms');
+      // A hung request would hold back every refresh after it.
+      const res = await fetch('api/rooms', { signal: AbortSignal.timeout(refreshTimeoutMs) });
       if (!res.ok) throw new Error(res.statusText);
       const next = await res.json();
       if (sending > 0 || generation !== refreshGeneration) return;

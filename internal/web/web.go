@@ -43,6 +43,8 @@ type Rooms interface {
 	SetTarget(id string, target float64) error
 	StartAiring(id string, d time.Duration) error
 	StopAiring(id string) error
+	StartAway(until time.Time, target float64) error
+	EndAway() error
 }
 
 // Handler returns the page, the API and its OpenAPI document. The page has no
@@ -80,7 +82,18 @@ func Handler(rooms Rooms, broker health.Checker, allowedHosts []string) http.Han
 	crossOrigin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusForbidden, "request from another website")
 	}))
-	return checkHost(allowedHosts, crossOrigin.Handler(mux))
+	return checkHost(allowedHosts, noFraming(crossOrigin.Handler(mux)))
+}
+
+// noFraming forbids other pages to embed this one. Requests from a framed page
+// are same-origin, so without this another website could frame the page and
+// trick a tap on its buttons.
+func noFraming(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkHost refuses unknown host names. With DNS rebinding another website's
@@ -114,19 +127,25 @@ type server struct {
 func (s server) ListRooms(ctx context.Context, _ api.ListRoomsRequestObject) (api.ListRoomsResponseObject, error) {
 	statuses := s.rooms.Rooms()
 	rooms := make([]api.Room, 0, len(statuses))
+	var away *api.Away
 	for _, r := range statuses {
+		if away == nil && r.AwayUntil != nil && r.AwayTarget != nil {
+			away = &api.Away{Until: *r.AwayUntil, Target: *r.AwayTarget}
+		}
 		rooms = append(rooms, api.Room{
-			Id:            r.ID,
-			Label:         r.Label,
-			Temperature:   r.Temperature,
-			Target:        r.Target,
-			TargetState:   api.TargetState(r.TargetState),
-			Mode:          toAPIMode(r.Mode),
-			Heating:       r.Heating,
-			AiringState:   api.AiringState(r.AiringState),
-			AiringUntil:   r.AiringUntil,
-			LastSeen:      r.LastSeen,
-			CommandFailed: r.CommandFailed,
+			Id:                r.ID,
+			Label:             r.Label,
+			Temperature:       r.Temperature,
+			Target:            r.Target,
+			TargetState:       api.TargetState(r.TargetState),
+			Mode:              toAPIMode(r.Mode),
+			Heating:           r.Heating,
+			AiringState:       api.AiringState(r.AiringState),
+			AiringUntil:       r.AiringUntil,
+			AwayState:         toAPIAwayState(r),
+			AwayRestoreTarget: r.AwayRestoreTarget,
+			LastSeen:          r.LastSeen,
+			CommandFailed:     r.CommandFailed,
 		})
 	}
 	min, max := s.rooms.Limits()
@@ -134,6 +153,7 @@ func (s server) ListRooms(ctx context.Context, _ api.ListRoomsRequestObject) (ap
 	return api.ListRooms200JSONResponse{
 		Body: api.RoomList{
 			Rooms:     rooms,
+			Away:      away,
 			Connected: s.broker.Check(ctx) == nil,
 			MinTarget: min,
 			MaxTarget: max,
@@ -183,6 +203,43 @@ func (s server) StopRoomAiring(_ context.Context, r api.StopRoomAiringRequestObj
 		return api.StopRoomAiring500JSONResponse{Message: notSaved}, nil
 	default:
 		return nil, err
+	}
+}
+
+func (s server) StartAway(_ context.Context, r api.StartAwayRequestObject) (api.StartAwayResponseObject, error) {
+	switch err := s.rooms.StartAway(r.Body.Until, r.Body.Target); {
+	case err == nil:
+		return api.StartAway202Response{}, nil
+	case errors.Is(err, controller.ErrAwayUntil), errors.Is(err, controller.ErrTargetOutOfRange):
+		return api.StartAway400JSONResponse{Message: err.Error()}, nil
+	case errors.Is(err, controller.ErrNoKnownTarget):
+		return api.StartAway409JSONResponse{Message: err.Error()}, nil
+	case errors.Is(err, controller.ErrNotSaved):
+		return api.StartAway500JSONResponse{Message: notSaved}, nil
+	default:
+		return nil, err
+	}
+}
+
+func (s server) EndAway(context.Context, api.EndAwayRequestObject) (api.EndAwayResponseObject, error) {
+	switch err := s.rooms.EndAway(); {
+	case err == nil:
+		return api.EndAway202Response{}, nil
+	case errors.Is(err, controller.ErrNotSaved):
+		return api.EndAway500JSONResponse{Message: notSaved}, nil
+	default:
+		return nil, err
+	}
+}
+
+func toAPIAwayState(r controller.RoomStatus) api.AwayState {
+	switch {
+	case r.AwayRestoreTarget == nil:
+		return api.AwayStateNone
+	case r.AwayUntil != nil:
+		return api.AwayStateAway
+	default:
+		return api.AwayStateRestoring
 	}
 }
 
