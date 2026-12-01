@@ -18,22 +18,43 @@ import (
 
 // Defines values for AiringState.
 const (
-	Active    AiringState = "active"
-	None      AiringState = "none"
-	Restoring AiringState = "restoring"
-	Starting  AiringState = "starting"
+	AiringStateActive    AiringState = "active"
+	AiringStateNone      AiringState = "none"
+	AiringStateRestoring AiringState = "restoring"
+	AiringStateStarting  AiringState = "starting"
 )
 
 // Valid indicates whether the value is a known member of the AiringState enum.
 func (e AiringState) Valid() bool {
 	switch e {
-	case Active:
+	case AiringStateActive:
 		return true
-	case None:
+	case AiringStateNone:
 		return true
-	case Restoring:
+	case AiringStateRestoring:
 		return true
-	case Starting:
+	case AiringStateStarting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AwayState.
+const (
+	AwayStateAway      AwayState = "away"
+	AwayStateNone      AwayState = "none"
+	AwayStateRestoring AwayState = "restoring"
+)
+
+// Valid indicates whether the value is a known member of the AwayState enum.
+func (e AwayState) Valid() bool {
+	switch e {
+	case AwayStateAway:
+		return true
+	case AwayStateNone:
+		return true
+	case AwayStateRestoring:
 		return true
 	default:
 		return false
@@ -115,6 +136,18 @@ func (e TargetState) Valid() bool {
 // AiringState none means not airing. starting means airing was accepted and the thermostat hasn't confirmed it's off. active means it's off. restoring means airing has ended and the thermostat hasn't confirmed it's heating again.
 type AiringState string
 
+// Away The current away, or null if there is none.
+type Away struct {
+	// Target The away target in °C.
+	Target float64 `json:"target"`
+
+	// Until When the rooms get their targets back.
+	Until time.Time `json:"until"`
+}
+
+// AwayState none means the room isn't part of away. away means it's at the away target until away ends. restoring means away has ended and the thermostat hasn't confirmed the target from before.
+type AwayState string
+
 // Error defines model for Error.
 type Error struct {
 	Message string `json:"message"`
@@ -131,7 +164,13 @@ type Room struct {
 	// AiringUntil When airing ends and heating comes back, or null if not airing.
 	AiringUntil *time.Time `json:"airingUntil"`
 
-	// CommandFailed Whether the thermostat hasn't confirmed a command to turn off or heat again. The backend keeps trying, more slowly.
+	// AwayRestoreTarget The target the room gets back when away ends, or null if it isn't part of away.
+	AwayRestoreTarget *float64 `json:"awayRestoreTarget"`
+
+	// AwayState none means the room isn't part of away. away means it's at the away target until away ends. restoring means away has ended and the thermostat hasn't confirmed the target from before.
+	AwayState AwayState `json:"awayState"`
+
+	// CommandFailed Whether the thermostat hasn't confirmed a command to turn off, heat again or take back its target after away. The backend keeps trying, more slowly.
 	CommandFailed bool `json:"commandFailed"`
 
 	// Heating Whether the thermostat is calling for heat right now.
@@ -157,6 +196,9 @@ type Room struct {
 
 // RoomList defines model for RoomList.
 type RoomList struct {
+	// Away The current away, or null if there is none.
+	Away *Away `json:"away"`
+
 	// Connected Whether the backend is connected to the broker. While it isn't, nothing can be sent and the rooms' values may be out of date.
 	Connected bool `json:"connected"`
 
@@ -183,8 +225,20 @@ type StartAiringRequest struct {
 // StartAiringRequestMinutes How long to air the room.
 type StartAiringRequestMinutes int
 
+// StartAwayRequest defines model for StartAwayRequest.
+type StartAwayRequest struct {
+	// Target The away target in °C, within minTarget and maxTarget.
+	Target float64 `json:"target"`
+
+	// Until When to bring the targets back, at most 30 days ahead.
+	Until time.Time `json:"until"`
+}
+
 // TargetState applied means the thermostat confirmed the target. sending means it's on its way. held means it waits until the thermostat can take it. failed means the thermostat never confirmed the last change, so target shows what it reports instead.
 type TargetState string
+
+// StartAwayJSONRequestBody defines body for StartAway for application/json ContentType.
+type StartAwayJSONRequestBody = StartAwayRequest
 
 // StartRoomAiringJSONRequestBody defines body for StartRoomAiring for application/json ContentType.
 type StartRoomAiringJSONRequestBody = StartAiringRequest
@@ -194,6 +248,12 @@ type SetRoomTargetJSONRequestBody = SetTargetRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// EndAway End away now and bring the old targets back.
+	// (DELETE /api/away)
+	EndAway(w http.ResponseWriter, r *http.Request)
+	// StartAway Lower every room's target until a time, then bring the old targets back.
+	// (PUT /api/away)
+	StartAway(w http.ResponseWriter, r *http.Request)
 	// ListRooms List the rooms and the allowed target range.
 	// (GET /api/rooms)
 	ListRooms(w http.ResponseWriter, r *http.Request)
@@ -216,6 +276,34 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// EndAway operation middleware
+func (siw *ServerInterfaceWrapper) EndAway(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndAway(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartAway operation middleware
+func (siw *ServerInterfaceWrapper) StartAway(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartAway(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListRooms operation middleware
 func (siw *ServerInterfaceWrapper) ListRooms(w http.ResponseWriter, r *http.Request) {
@@ -433,8 +521,125 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/rooms/{id}/target", wrapper.SetRoomTarget)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/rooms/{id}/airing", wrapper.StopRoomAiring)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/rooms/{id}/airing", wrapper.StartRoomAiring)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/away", wrapper.EndAway)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/away", wrapper.StartAway)
 
 	return m
+}
+
+type EndAwayRequestObject struct {
+}
+
+type EndAwayResponseObject interface {
+	VisitEndAwayResponse(w http.ResponseWriter) error
+}
+
+type EndAway202Response struct {
+}
+
+func (response EndAway202Response) VisitEndAwayResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type EndAway403JSONResponse Error
+
+func (response EndAway403JSONResponse) VisitEndAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAway500JSONResponse Error
+
+func (response EndAway500JSONResponse) VisitEndAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartAwayRequestObject struct {
+	Body *StartAwayJSONRequestBody
+}
+
+type StartAwayResponseObject interface {
+	VisitStartAwayResponse(w http.ResponseWriter) error
+}
+
+type StartAway202Response struct {
+}
+
+func (response StartAway202Response) VisitStartAwayResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type StartAway400JSONResponse Error
+
+func (response StartAway400JSONResponse) VisitStartAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartAway403JSONResponse Error
+
+func (response StartAway403JSONResponse) VisitStartAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartAway409JSONResponse Error
+
+func (response StartAway409JSONResponse) VisitStartAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartAway500JSONResponse Error
+
+func (response StartAway500JSONResponse) VisitStartAwayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type ListRoomsRequestObject struct {
@@ -702,6 +907,12 @@ func (response SetRoomTarget500JSONResponse) VisitSetRoomTargetResponse(w http.R
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// EndAway End away now and bring the old targets back.
+	// (DELETE /api/away)
+	EndAway(ctx context.Context, request EndAwayRequestObject) (EndAwayResponseObject, error)
+	// StartAway Lower every room's target until a time, then bring the old targets back.
+	// (PUT /api/away)
+	StartAway(ctx context.Context, request StartAwayRequestObject) (StartAwayResponseObject, error)
 	// ListRooms List the rooms and the allowed target range.
 	// (GET /api/rooms)
 	ListRooms(ctx context.Context, request ListRoomsRequestObject) (ListRoomsResponseObject, error)
@@ -753,6 +964,61 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// EndAway operation middleware
+func (sh *strictHandler) EndAway(w http.ResponseWriter, r *http.Request) {
+	var request EndAwayRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndAway(ctx, request.(EndAwayRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndAway")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndAwayResponseObject); ok {
+		if err := validResponse.VisitEndAwayResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartAway operation middleware
+func (sh *strictHandler) StartAway(w http.ResponseWriter, r *http.Request) {
+	var request StartAwayRequestObject
+
+	var body StartAwayJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartAway(ctx, request.(StartAwayRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartAway")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartAwayResponseObject); ok {
+		if err := validResponse.VisitStartAwayResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListRooms operation middleware

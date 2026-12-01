@@ -69,3 +69,10 @@ func (a airing) RoomID() string              { return a.roomID }
 func (a airing) Until() (time.Time, bool)    { return a.until, !a.until.IsZero() }
 func (a airing) RestoreMode() Mode           { return a.restoreMode }
 func (a airing) HeldTarget() (float64, bool) { return a.heldTarget, a.hasHeldTarget }
+
+// airingOf returns a as the comparable struct the controller keeps.
+func airingOf(a Airing) airing {
+	until, _ := a.Until()
+	target, held := a.HeldTarget()
+	return airing{roomID: a.RoomID(), until: until.UTC(), restoreMode: a.RestoreMode(), heldTarget: target, hasHeldTarget: held}
+}

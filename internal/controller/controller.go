@@ -118,6 +118,12 @@ type RoomStatus struct {
 	AiringUntil   *time.Time
 	LastSeen      *time.Time
 	CommandFailed bool
+	// AwayTarget and AwayRestoreTarget are set while the room is part of away.
+	// AwayUntil is nil once away has ended and the target from before is on its
+	// way.
+	AwayUntil         *time.Time
+	AwayTarget        *float64
+	AwayRestoreTarget *float64
 }
 
 // Controller is safe for concurrent use.
@@ -125,7 +131,7 @@ type Controller struct {
 	thermostat Thermostat
 	now        func() time.Time
 	min, max   float64
-	store      AiringStore
+	store      Store
 	wake       chan struct{}
 
 	// saveMu orders writes to the store, so an older state never overwrites a
@@ -139,9 +145,9 @@ type Controller struct {
 }
 
 // New returns a Controller for the configured rooms, carrying on with the
-// airing saved in store. A saved airing for a room that is no longer configured
-// is left in the store and ignored.
-func New(ctx context.Context, cfg *config.Config, thermostat Thermostat, store AiringStore) (*Controller, error) {
+// airing and away saved in store. Saved state for a room that is no longer
+// configured is left in the store and ignored.
+func New(ctx context.Context, cfg *config.Config, thermostat Thermostat, store Store) (*Controller, error) {
 	c := &Controller{
 		thermostat: thermostat,
 		store:      store,
@@ -153,9 +159,18 @@ func New(ctx context.Context, cfg *config.Config, thermostat Thermostat, store A
 	for _, r := range cfg.Rooms {
 		c.rooms = append(c.rooms, &room{cfg: r})
 	}
-	airings, err := store.Airings(ctx)
+	if err := c.load(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// load carries on with what store holds. Anything it adjusts differs from what
+// the store holds, so the first tick saves it.
+func (c *Controller) load(ctx context.Context) error {
+	airings, err := c.store.Airings(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("load airing: %w", err)
+		return fmt.Errorf("load airing: %w", err)
 	}
 	for _, a := range airings {
 		r := c.find(a.RoomID())
@@ -163,30 +178,45 @@ func New(ctx context.Context, cfg *config.Config, thermostat Thermostat, store A
 			log.Printf("saved airing for unknown room %q ignored", a.RoomID())
 			continue
 		}
-		trimmed := false
+		r.saved.airing, r.saved.hasAiring = airingOf(a), true
 		if target, ok := a.HeldTarget(); ok && !c.inRange(target) {
-			trimmed = true
 			// The range was changed since. Dropping the target is safe: the
 			// thermostat keeps its own.
 			log.Printf("%s: saved target %v is out of range, dropped", r.cfg.TRV, target)
-			a, err = RestoreAiring(a.RoomID(), untilOrZero(a), a.RestoreMode(), nil)
-			if err != nil {
-				return nil, err
+			until, _ := a.Until()
+			if a, err = RestoreAiring(a.RoomID(), until, a.RestoreMode(), nil); err != nil {
+				return err
 			}
 		}
 		r.resume(a)
-		if trimmed {
-			// The store still has the old target, so the next tick saves this one.
-			r.hasSaved = false
-		}
 		log.Printf("%s: carrying on with saved airing", r.cfg.TRV)
 	}
-	return c, nil
-}
 
-func untilOrZero(a Airing) time.Time {
-	until, _ := a.Until()
-	return until
+	aways, err := c.store.Aways(ctx)
+	if err != nil {
+		return fmt.Errorf("load away: %w", err)
+	}
+	for _, a := range aways {
+		r := c.find(a.RoomID())
+		if r == nil {
+			log.Printf("saved away for unknown room %q ignored", a.RoomID())
+			continue
+		}
+		r.saved.away, r.saved.hasAway = awayOf(a), true
+		if restore := a.RestoreTarget(); !c.inRange(restore) {
+			// The range was changed since, so bring back the nearest allowed.
+			clamped := math.Min(math.Max(restore, c.min), c.max)
+			log.Printf("%s: saved target %v is out of range, using %v", r.cfg.TRV, restore, clamped)
+			until, _ := a.Until()
+			if a, err = RestoreAway(a.RoomID(), until, a.Target(), clamped); err != nil {
+				return err
+			}
+		}
+		// After airing, so a target held for airing wins.
+		r.resumeAway(a)
+		log.Printf("%s: carrying on with saved away", r.cfg.TRV)
+	}
+	return nil
 }
 
 // Run sends commands until ctx is done.
@@ -238,52 +268,87 @@ func (c *Controller) tick() {
 	for _, r := range c.rooms {
 		c.saveMu.Lock()
 		c.mu.Lock()
-		next, ok := r.pending()
+		next := r.toSave()
 		c.mu.Unlock()
-		if err := c.save(r, next, ok); err != nil {
+		if err := c.save(r, next); err != nil {
 			// Tried again on the next tick.
-			log.Printf("%s: save airing: %v", r.cfg.TRV, err)
+			log.Printf("%s: save: %v", r.cfg.TRV, err)
 		}
 		c.saveMu.Unlock()
 	}
 }
 
-// save writes the room's airing if it differs from what the store holds. The
-// caller holds saveMu.
-func (c *Controller) save(r *room, next airing, ok bool) error {
-	if ok == r.hasSaved && next == r.saved {
-		return nil
-	}
+// save writes what differs between next and what the store holds for the room,
+// and records each part once it is written. The caller holds saveMu.
+func (c *Controller) save(r *room, next saved) error {
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
-	var err error
-	if ok {
-		err = c.store.SaveAiring(ctx, next)
-	} else {
-		err = c.store.DeleteAiring(ctx, r.cfg.ID)
+	if next.hasAiring != r.saved.hasAiring || next.airing != r.saved.airing {
+		var err error
+		if next.hasAiring {
+			err = c.store.SaveAiring(ctx, next.airing)
+		} else {
+			err = c.store.DeleteAiring(ctx, r.cfg.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("airing: %w", err)
+		}
+		r.saved.airing, r.saved.hasAiring = next.airing, next.hasAiring
 	}
-	if err != nil {
-		return err
+	if next.hasAway != r.saved.hasAway || next.away != r.saved.away {
+		var err error
+		if next.hasAway {
+			err = c.store.SaveAway(ctx, next.away)
+		} else {
+			err = c.store.DeleteAway(ctx, r.cfg.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("away: %w", err)
+		}
+		r.saved.away, r.saved.hasAway = next.away, next.hasAway
 	}
-	r.saved, r.hasSaved = next, ok
 	return nil
 }
 
 // change makes a requested change to a room and saves it. If it can't be saved,
 // it isn't made.
 func (c *Controller) change(r *room, apply func(now time.Time)) error {
+	return c.changeAll(func(now time.Time) error {
+		apply(now)
+		return nil
+	})
+}
+
+// changeAll makes a requested change to any rooms and saves it. If apply fails
+// or a room can't be saved, no room changes. A room already saved then differs
+// from what the store holds, so the next tick writes its old state back.
+func (c *Controller) changeAll(apply func(now time.Time) error) error {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	before := *r
-	apply(c.now())
-	next, ok := r.pending()
-	if err := c.save(r, next, ok); err != nil {
-		*r = before
-		log.Printf("%s: save airing: %v", r.cfg.TRV, err)
-		return fmt.Errorf("%w: %v", ErrNotSaved, err)
+	before := make([]room, len(c.rooms))
+	for i, r := range c.rooms {
+		before[i] = *r
+	}
+	undo := func() {
+		for i, r := range c.rooms {
+			written := r.saved
+			*r = before[i]
+			r.saved = written
+		}
+	}
+	if err := apply(c.now()); err != nil {
+		undo()
+		return err
+	}
+	for _, r := range c.rooms {
+		if err := c.save(r, r.toSave()); err != nil {
+			undo()
+			log.Printf("%s: save: %v", r.cfg.TRV, err)
+			return fmt.Errorf("%w: %v", ErrNotSaved, err)
+		}
 	}
 	c.signal()
 	return nil

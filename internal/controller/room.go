@@ -88,9 +88,31 @@ type room struct {
 	flips        int
 	targetFailed bool
 
+	// Away: inAway is set from start until the target from before is confirmed.
+	// awayUntil is nil once away has ended.
+	inAway            bool
+	awayUntil         *time.Time
+	awayTarget        float64
+	awayRestoreTarget float64
+
 	// What the store holds for this room. Guarded by Controller.saveMu, not mu.
-	saved    airing
-	hasSaved bool
+	saved saved
+}
+
+// saved is what the store holds for a room. It is comparable with ==.
+type saved struct {
+	airing    airing
+	hasAiring bool
+	away      away
+	hasAway   bool
+}
+
+// toSave returns what of the room must survive a restart.
+func (r *room) toSave() saved {
+	var s saved
+	s.airing, s.hasAiring = r.pending()
+	s.away, s.hasAway = r.pendingAway()
+	return s
 }
 
 // decide returns the command the room needs now, if any. It changes nothing.
@@ -128,13 +150,14 @@ func (r *room) due(now time.Time) bool {
 
 // advance applies what time alone changes.
 func (r *room) advance(now time.Time) {
+	r.advanceAway(now)
 	if r.canWrite() && !r.settled && !now.Before(r.onSince.Add(settleTime)) {
 		r.settled = true
 	}
 	switch {
 	case r.airingUntil != nil && !now.Before(*r.airingUntil):
 		r.endAiring(now)
-	case r.targetDirty && r.airingUntil == nil && !r.restoring && r.canWrite() &&
+	case r.targetDirty && r.airingUntil == nil && !r.restoring && r.canWrite() && !r.awayRestoring() &&
 		r.attempts >= maxAttempts && !now.Before(r.lastSent.Add(retryInterval)):
 		// A knob turn and a lost write look the same, so the thermostat wins and
 		// the page says so.
@@ -318,6 +341,13 @@ func (r *room) status() RoomStatus {
 	case r.restoring:
 		s.AiringState = AiringRestoring
 		s.CommandFailed = r.attempts >= maxAttempts
+	case r.awayRestoring():
+		s.CommandFailed = r.attempts >= maxAttempts
+	}
+	if r.inAway {
+		s.AwayUntil = r.awayUntil
+		s.AwayTarget = &r.awayTarget
+		s.AwayRestoreTarget = &r.awayRestoreTarget
 	}
 	return s
 }
@@ -379,6 +409,4 @@ func (r *room) resume(a Airing) {
 		r.target = &target
 		r.targetDirty = true
 	}
-	// It's what the store holds, so there's nothing to save until it changes.
-	r.saved, r.hasSaved = r.pending()
 }
