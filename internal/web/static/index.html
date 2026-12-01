@@ -5,29 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#191a1c" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Heating">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<!-- Installable to the home screen, but with no service worker: nothing is
-     cached offline, so the page always shows the live state. -->
+<!-- Installable to the home screen through the manifest, which browsers read
+     instead of the old apple-mobile-web-app-* tags. There is no service worker:
+     nothing is cached offline, so the page always shows the live state. -->
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Heating</title>
 <style>
+  /* Each color is light, then dark, following the phone's setting. */
   :root {
     color-scheme: light dark;
-    --bg: #f6f5f2; --card: #ffffff; --text: #1d1f21; --muted: #666a70;
-    --line: #dddcd7; --button: #eceae5; --accent: #b4490f; --error: #a4161a;
-    --good: #1a7f37; --bad: #c62828;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #191a1c; --card: #24262a; --text: #eeeeec; --muted: #a2a6ac;
-      --line: #383a3f; --button: #33363b; --accent: #f08a4b; --error: #ff8a8a;
-      --good: #3fb950; --bad: #ff6b6b;
-    }
+    --bg: light-dark(#f6f5f2, #191a1c);
+    --card: light-dark(#ffffff, #24262a);
+    --text: light-dark(#1d1f21, #eeeeec);
+    --muted: light-dark(#666a70, #a2a6ac);
+    --line: light-dark(#dddcd7, #383a3f);
+    --button: light-dark(#eceae5, #33363b);
+    --accent: light-dark(#b4490f, #f08a4b);
+    --error: light-dark(#a4161a, #ff8a8a);
+    --good: light-dark(#1a7f37, #3fb950);
+    --bad: light-dark(#c62828, #ff6b6b);
   }
   * { box-sizing: border-box; }
   body {
@@ -91,6 +89,7 @@
   <h1>Heating</h1>
   <div id="status" role="status">Connecting…</div>
 </header>
+<main>
 <div id="away">
   <div id="away-banner" hidden>
     <p id="away-text"></p>
@@ -114,7 +113,8 @@
   </form>
 </dialog>
 <div id="rooms"></div>
-<p id="error" role="status"></p>
+<p id="error" role="alert"></p>
+</main>
 <script>
   const roomsEl = document.getElementById('rooms');
   const errorEl = document.getElementById('error');
@@ -138,6 +138,7 @@
   const airingMinutes = [5, 15, 30, 60];
   // Thermostats report at least about every 25 minutes.
   const staleAfterMs = 2 * 3600 * 1000;
+  const refreshTimeoutMs = 10000;
 
   const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const dayAndClock = iso => new Date(iso).toLocaleString([], {
@@ -320,7 +321,8 @@
   async function refresh() {
     const generation = ++refreshGeneration;
     try {
-      const res = await fetch('api/rooms');
+      // A hung request would hold back every refresh after it.
+      const res = await fetch('api/rooms', { signal: AbortSignal.timeout(refreshTimeoutMs) });
       if (!res.ok) throw new Error(res.statusText);
       const next = await res.json();
       if (sending > 0 || generation !== refreshGeneration) return;
