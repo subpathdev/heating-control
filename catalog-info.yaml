@@ -1,0 +1,32 @@
+# Backstage catalog entry for this repository. Owner, system and the
+# components named here are defined in the lab catalog.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: heating-control
+  description: Phone page to set room target temperatures and mark windows open, for Zigbee thermostats over MQTT.
+  annotations:
+    github.com/project-slug: subpathdev/heating-control
+  tags: [go, mqtt]
+spec:
+  type: service
+  lifecycle: production
+  owner: group:lab
+  system: smart-home
+  providesApis: [heating-control-api]
+  dependsOn: [component:mosquitto]
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: heating-control-api
+  description: REST API of heating-control (rooms, targets, airing).
+  annotations:
+    github.com/project-slug: subpathdev/heating-control
+spec:
+  type: openapi
+  lifecycle: production
+  owner: group:lab
+  system: smart-home
+  definition:
+    $text: ./internal/api/openapi.yaml
