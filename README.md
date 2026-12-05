@@ -70,3 +70,7 @@ The Helm chart in [`charts/heating-control`](charts/heating-control) is publishe
 ## Releases
 
 Merging to `main` releases automatically, based on [conventional commits](https://www.conventionalcommits.org/): `feat:` is a minor bump and `fix:` a patch, while `docs:`, `ci:`, `chore:` and the like don't release. While the version is 0.x, a breaking change is a minor bump too. A release publishes `ghcr.io/subpathdev/heating-control:<version>`, the Helm chart of the same version and a GitHub release. To deploy it, merge the chart bump in the repo that runs it.
+
+## License
+
+Apache 2.0, see [LICENSE](LICENSE).
