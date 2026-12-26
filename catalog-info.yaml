@@ -8,6 +8,10 @@ metadata:
   annotations:
     github.com/project-slug: subpathdev/heating-control
   tags: [go, mqtt]
+  links:
+    - url: https://heating.home.subpath.de
+      title: Heating
+      type: tool
 spec:
   type: service
   lifecycle: production
