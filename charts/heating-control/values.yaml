@@ -33,6 +33,9 @@ persistence:
 service:
   type: ClusterIP
   port: 8080
+  # The MCP endpoint (/mcp). It has no login: publish it only through a gateway
+  # that authenticates callers.
+  mcpPort: 8081
   # Only used with type NodePort. Empty lets Kubernetes pick one.
   nodePort: null
 

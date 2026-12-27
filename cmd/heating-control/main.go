@@ -1,6 +1,6 @@
 // Command heating-control serves the phone page for the heating.
 //
-//	heating-control [-config file]                 serves the page (the default)
+//	heating-control [-config file]                 serves the page and the MCP tools (the default)
 //	heating-control [-config file] backup <file>   copies the database while it runs
 package main
 
@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"github.com/subpathdev/heating-control/internal/config"
 	"github.com/subpathdev/heating-control/internal/controller"
 	"github.com/subpathdev/heating-control/internal/health"
+	"github.com/subpathdev/heating-control/internal/mcpserver"
 	"github.com/subpathdev/heating-control/internal/metrics"
 	"github.com/subpathdev/heating-control/internal/mqtt"
 	"github.com/subpathdev/heating-control/internal/sqlite"
@@ -27,6 +29,12 @@ import (
 
 // version is set at build time.
 var version = "dev"
+
+// The ports the program listens on.
+const (
+	pageAddr = ":8080"
+	mcpAddr  = ":8081"
+)
 
 // app holds what every command needs.
 type app struct {
@@ -87,7 +95,8 @@ func (a *app) backup(ctx context.Context, path string) error {
 	return nil
 }
 
-// serve runs the page, the API and the controller until ctx is done.
+// serve runs the page, the API, the MCP tools and the controller until ctx is
+// done.
 func (a *app) serve(ctx context.Context) error {
 	client := mqtt.New(a.cfg)
 	m := metrics.New(version)
@@ -109,35 +118,62 @@ func (a *app) serve(ctx context.Context) error {
 	// Probes and scrapes use the pod's IP and stay outside the page's checks.
 	mux.Handle("/", web.Handler(ctrl, checker, a.cfg.AllowedHosts))
 
-	srv := &http.Server{
-		Addr:              ":8080",
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
+	// The MCP tools have no login, so they have a port of their own, which only
+	// an authenticating gateway may publish.
+	servers := []*http.Server{
+		{Addr: pageAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second},
+		{Addr: mcpAddr, Handler: mcpserver.Handler(mcpserver.NewServer(ctrl, checker, time.Now, version)), ReadHeaderTimeout: 5 * time.Second},
 	}
+
+	controllerCtx, stopController := context.WithCancel(ctx)
+	defer stopController()
 	controllerDone := make(chan struct{})
 	go func() {
 		defer close(controllerDone)
-		ctrl.Run(ctx)
+		ctrl.Run(controllerCtx)
 	}()
 
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdown); err != nil {
-			log.Printf("shutdown: %v", err)
-		}
-	}()
-
-	log.Printf("heating-control %s listening on %s", version, srv.Addr)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	// ListenAndServe returns as soon as Shutdown starts, so let requests finish,
-	// and the controller stop before the database closes.
-	<-shutdownDone
+	serveErr := listenAndServe(ctx, servers)
+	// The controller stops before the database closes.
+	stopController()
 	<-controllerDone
-	return nil
+	return serveErr
+}
+
+// listenAndServe runs the servers until ctx is done or one of them fails, then
+// shuts them all down and lets their requests finish.
+func listenAndServe(ctx context.Context, servers []*http.Server) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errs := make(chan error, len(servers))
+	for _, srv := range servers {
+		// Listening first, so a port in use fails the start.
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
+		if err != nil {
+			errs <- err
+			break
+		}
+		log.Printf("heating-control %s listening on %s", version, l.Addr())
+		go func() {
+			if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+				errs <- fmt.Errorf("serve %s: %w", srv.Addr, err)
+			}
+		}()
+	}
+
+	var failed error
+	select {
+	case <-ctx.Done():
+	case failed = <-errs:
+	}
+
+	shutdown, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutdown); err != nil {
+			log.Printf("shutdown %s: %v", srv.Addr, err)
+		}
+	}
+	return failed
 }

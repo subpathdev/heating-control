@@ -1,6 +1,6 @@
 # heating-control
 
-A small web page to adjust the heating per room from a phone on the home network: change a room's target temperature, mark a window as open so the room doesn't heat, or lower every room while away and get the old targets back on their own. It controls Sonoff TRVZB thermostats through Zigbee2MQTT.
+A small web page to adjust the heating per room from a phone on the home network: change a room's target temperature, mark a window as open so the room doesn't heat, or lower every room while away and get the old targets back on their own. It controls Sonoff TRVZB thermostats through Zigbee2MQTT. Assistants can do the same through [MCP tools](#mcp).
 
 <img src="docs/screenshot.png" alt="The heating page at phone width: a green All OK status in the top right, then Office and Bedroom cards, each with the room temperature, whether it is heating, the target, buttons to change it, and Air 5, 15, 30 and 60 buttons" width="375">
 
@@ -25,6 +25,19 @@ Airing is saved, so it carries on after a restart or release: a room that should
 - Starting away again during away sets a new end and target, and keeps the targets from before.
 - Raising the target back follows the rules for the end of airing: it repeats until the thermostat confirms it and never gives up, and the page shows a problem if it takes longer than about 5 minutes. A thermostat that is off then gets the target once it heats again, and a room airing at the end gets it when airing ends.
 - Away is saved, so it carries on after a restart. If the end passed while the service was down, the targets come back as soon as it runs again.
+
+## MCP
+
+The same service serves MCP tools (Streamable HTTP, stateless) at `/mcp` on port 8081, so an assistant can read the rooms and change them:
+
+| Tool | Does |
+| :--- | :--- |
+| `list_rooms` | Temperatures, targets, heating, airing and away state, allowed target range, current time |
+| `set_target` | One room's target temperature |
+| `start_airing`, `stop_airing` | Air a room for 5, 15, 30 or 60 minutes, or heat again |
+| `start_away`, `end_away` | One target for all rooms until a time, or end it early |
+
+**The endpoint has no login.** Publish it only through a gateway that authenticates callers. Requests with an `Origin` header, so from web pages, are refused. [`api/mcp-tools.json`](api/mcp-tools.json) is the snapshot of `tools/list`; after a change to a tool run `go test ./internal/mcpserver -run TestToolsMatchSnapshot -update` and review the diff.
 
 ## Requirements
 
@@ -66,6 +79,20 @@ The Helm chart in [`charts/heating-control`](charts/heating-control) is publishe
 ## API
 
 [`internal/api/openapi.yaml`](internal/api/openapi.yaml) (OpenAPI 3.0) is the contract between the backend and the page, and a running server also serves it at `/api/openapi.yaml`. The Go types and server interface are generated from it, so change the file first, then run `go generate ./...`. CI fails if the generated code is out of date. `/healthz`, `/readyz` and `/metrics` are for operations and aren't part of the contract.
+
+## Code layout
+
+| Path | Holds |
+| :--- | :--- |
+| `cmd/heating-control` | Wiring and the `serve` and `backup` commands |
+| `internal/controller` | The domain: rooms, targets, airing, away, and the ports for thermostats and storage |
+| `internal/mqtt` | Zigbee2MQTT adapter |
+| `internal/sqlite` | Storage of airing and away |
+| `internal/web` | The page and the REST API |
+| `internal/api` | The OpenAPI contract and its generated code |
+| `internal/mcpserver` | The MCP tools |
+| `internal/config`, `internal/health`, `internal/metrics` | Config file, health checks, Prometheus metrics |
+| `api/mcp-tools.json` | Snapshot of the MCP tools |
 
 ## Releases
 

@@ -398,6 +398,9 @@ func (c *Controller) inRange(target float64) bool {
 	return target >= c.min && target <= c.max
 }
 
+// AiringMinutes returns the lengths of airing a user can choose, in minutes.
+func AiringMinutes() []int { return []int{5, 15, 30, 60} }
+
 // StartAiring stops heating a room for d. Called during airing, it sets a new
 // end time. ErrNotSaved means airing wasn't started.
 func (c *Controller) StartAiring(id string, d time.Duration) error {
