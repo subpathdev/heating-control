@@ -76,6 +76,15 @@ The target must not exist yet. Copying it off the node is up to the cluster's ba
 
 The Helm chart in [`charts/heating-control`](charts/heating-control) is published with every release as `oci://ghcr.io/subpathdev/charts/heating-control`. Set `config.broker` and `config.rooms`; adding a room is one more entry in `config.rooms`. The chart creates a 64 Mi persistent volume for `config.dataDir` (see `persistence` in `values.yaml`), and keeps it when the release is uninstalled. Run one replica only, and give any other instance its own `config.clientId`: a second client with the same ID disconnects the first.
 
+## Run and test
+
+```bash
+go run ./cmd/heating-control -config config.yaml
+go test -race ./...
+```
+
+The config file has the keys of `config` in the chart's [`values.yaml`](charts/heating-control/values.yaml); [`docs/operations.md`](docs/operations.md) describes them, the ports and the metrics. Neither the page nor the MCP endpoint has a login.
+
 ## API
 
 [`internal/api/openapi.yaml`](internal/api/openapi.yaml) (OpenAPI 3.0) is the contract between the backend and the page, and a running server also serves it at `/api/openapi.yaml`. The Go types and server interface are generated from it, so change the file first, then run `go generate ./...`. CI fails if the generated code is out of date. `/healthz`, `/readyz` and `/metrics` are for operations and aren't part of the contract.

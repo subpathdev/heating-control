@@ -19,6 +19,23 @@ env:
   RENOVATE_VERSION: 45.49.5
 
 jobs:
+  docs:
+    # Build check only: Backstage builds the real TechDocs site.
+    runs-on: ubuntu-latest
+    env:
+      # renovate: datasource=pypi depName=mkdocs-techdocs-core
+      TECHDOCS_CORE_VERSION: 1.7.1
+      # renovate: datasource=pypi depName=mkdocs
+      MKDOCS_VERSION: 1.6.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install MkDocs
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mkdocs"
+          "$RUNNER_TEMP/mkdocs/bin/pip" install --quiet \
+            "mkdocs-techdocs-core==${TECHDOCS_CORE_VERSION}" "mkdocs==${MKDOCS_VERSION}"
+      - run: '"$RUNNER_TEMP/mkdocs/bin/mkdocs" build --strict --site-dir "$RUNNER_TEMP/site"'
+
   test:
     runs-on: ubuntu-latest
     steps:
