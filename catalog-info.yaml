@@ -7,6 +7,7 @@ metadata:
   description: Phone page to set room target temperatures and mark windows open, for Zigbee thermostats over MQTT.
   annotations:
     github.com/project-slug: subpathdev/heating-control
+    backstage.io/techdocs-ref: dir:.
   tags: [go, mqtt, mcp]
   links:
     - url: https://heating.home.subpath.de
