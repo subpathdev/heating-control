@@ -1,6 +1,6 @@
 apiVersion: v2
 name: heating-control
-description: Small web page to adjust the heating per room from a phone on the home network.
+description: Web page and MCP tools to adjust the heating per room.
 type: application
 # Both are set from the release version when the chart is packaged.
 version: 0.0.0

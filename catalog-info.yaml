@@ -7,7 +7,7 @@ metadata:
   description: Phone page to set room target temperatures and mark windows open, for Zigbee thermostats over MQTT.
   annotations:
     github.com/project-slug: subpathdev/heating-control
-  tags: [go, mqtt]
+  tags: [go, mqtt, mcp]
   links:
     - url: https://heating.home.subpath.de
       title: Heating
@@ -17,7 +17,7 @@ spec:
   lifecycle: production
   owner: group:lab
   system: smart-home
-  providesApis: [heating-control-api]
+  providesApis: [heating-control-api, heating-control-mcp]
   dependsOn: [component:mosquitto]
 ---
 apiVersion: backstage.io/v1alpha1
@@ -34,3 +34,19 @@ spec:
   system: smart-home
   definition:
     $text: ./internal/api/openapi.yaml
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: heating-control-mcp
+  description: MCP tools of heating-control (list_rooms, set_target, start_airing, stop_airing, start_away, end_away).
+  annotations:
+    github.com/project-slug: subpathdev/heating-control
+spec:
+  type: mcp
+  lifecycle: production
+  owner: group:lab
+  system: smart-home
+  # tools/list snapshot, kept current by TestToolsMatchSnapshot.
+  definition:
+    $text: ./api/mcp-tools.json

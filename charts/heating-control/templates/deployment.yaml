@@ -36,6 +36,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # The MCP tools. No login: publish only behind a gateway that has one.
+            - name: mcp
+              containerPort: 8081
           # Both use /healthz, not /readyz: the page must stay reachable during a
           # broker outage so it can say so, and a restart wouldn't fix the broker.
           livenessProbe:

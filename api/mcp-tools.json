@@ -1,0 +1,904 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "End away now and bring back the targets from before. Without away it does nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "end_away",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "End away"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List every room with its temperature, target, whether it is heating, airing and away state, and whether the service is connected to the thermostats. Temperatures are in °C, times are RFC 3339 in UTC.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "list_rooms",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "List rooms"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Set one room's target temperature in °C, within min_target and max_target from list_rooms, rounded to 0.5. While the room is airing or its thermostat is off, the target is held and applied later.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "room": {
+          "description": "Room id from list_rooms, e.g. 'office'.",
+          "type": "string"
+        },
+        "target": {
+          "description": "New target temperature in °C.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "room",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "set_target",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "Set target temperature"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Stop heating one room because a window is open. Heating comes back by itself after the given minutes with the mode and target from before. Calling it again during airing sets a new end time.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "minutes": {
+          "description": "How long to air.",
+          "enum": [
+            5,
+            15,
+            30,
+            60
+          ],
+          "type": "integer"
+        },
+        "room": {
+          "description": "Room id from list_rooms, e.g. 'office'.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "minutes"
+      ],
+      "type": "object"
+    },
+    "name": "start_airing",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "Start airing"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Lower every room to one target until a time, at most 30 days ahead; then each room gets its old target back. Calling it again during away sets a new end and target.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "description": "Target temperature in °C for all rooms while away.",
+          "type": "number"
+        },
+        "until": {
+          "description": "When the old targets come back, RFC 3339 with offset, e.g. 2027-01-05T17:00:00+01:00.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "until",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "start_away",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "Start away"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "End airing of one room now and heat again. It also turns a thermostat that is off back on. Otherwise it does nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "room": {
+          "description": "Room id from list_rooms, e.g. 'office'.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room"
+      ],
+      "type": "object"
+    },
+    "name": "stop_airing",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "additionalProperties": false,
+          "description": "The current away, if any.",
+          "properties": {
+            "target": {
+              "type": "number"
+            },
+            "until": {
+              "description": "When the rooms get their targets back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "until",
+            "target"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "connected": {
+          "description": "Whether the service reaches the thermostats. If false, values may be old and nothing can be sent.",
+          "type": "boolean"
+        },
+        "max_target": {
+          "description": "Highest target allowed, in °C.",
+          "type": "number"
+        },
+        "min_target": {
+          "description": "Lowest target allowed, in °C.",
+          "type": "number"
+        },
+        "now": {
+          "description": "The current time.",
+          "type": "string"
+        },
+        "rooms": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "airing": {
+                "description": "none, starting (off not confirmed yet), active, or restoring (ended, heating not confirmed yet).",
+                "type": "string"
+              },
+              "airing_until": {
+                "description": "When airing ends.",
+                "type": "string"
+              },
+              "command_failed": {
+                "description": "The thermostat hasn't confirmed a command for minutes; the service keeps trying.",
+                "type": "boolean"
+              },
+              "heating": {
+                "description": "Whether the thermostat calls for heat right now.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_seen": {
+                "description": "When the thermostat last reported.",
+                "type": "string"
+              },
+              "mode": {
+                "description": "Thermostat mode: heat, auto, off, or unknown if it hasn't reported.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "description": "Chosen target in °C, left out until known.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_after_away": {
+                "description": "Target the room gets back when away ends; set while it is part of away.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "target_state": {
+                "description": "applied: the thermostat confirmed it. sending: on its way. held: waits until the thermostat can take it. failed: never confirmed, target shows what the thermostat reports.",
+                "type": "string"
+              },
+              "temperature": {
+                "description": "Room temperature in °C, left out until reported.",
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target_state",
+              "mode",
+              "heating",
+              "airing",
+              "command_failed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "now",
+        "connected",
+        "min_target",
+        "max_target",
+        "rooms"
+      ],
+      "type": "object"
+    },
+    "title": "Heat again"
+  }
+]
